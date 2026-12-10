@@ -2,6 +2,7 @@ node_modules
 dist
 data/raw
 data/build
+/public/data/history/
 .DS_Store
 *.log
 .env*

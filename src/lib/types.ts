@@ -64,6 +64,8 @@ export interface ResortsFile {
 
 /** Per level: [base, mid, summit]. Per window: [3 d, 7 d, 14 d]. All snowfall in cm. */
 export interface ResortForecast {
+  /** UTC seconds at the start of the first hourly interval included in w. Absent in older snapshots. */
+  startSec?: number
   /** Consensus (multi-model mean) snowfall, [level][window]. Null when no model covers it. */
   w: (number | null)[][]
   /** Lowest and highest model, [level][window]. */

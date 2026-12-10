@@ -116,7 +116,7 @@ export function summarise(h: HourlyModels, base: number, top: number, nowMs: num
   const levels = [base, (base + top) / 2, top]
   const now = nowIndex(h, nowMs)
   const rain: (number | null)[][] = []
-  const out: ResortForecast = { rain, w: [], lo: [], hi: [], n: [0, 0, 0], d: [], p: [], mm: [], t: [null, null], d0: h.time[dayStartIndex(0)]?.slice(0, 10) ?? '' }
+  const out: ResortForecast = { startSec: timeAt(h, now) / 1000, rain, w: [], lo: [], hi: [], n: [0, 0, 0], d: [], p: [], mm: [], t: [null, null], d0: h.time[dayStartIndex(0)]?.slice(0, 10) ?? '' }
 
   levels.forEach((z, li) => {
     const snow = snowAtLevel(h, z, models)

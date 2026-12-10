@@ -7,7 +7,9 @@
     "node": ">=23.6"
   },
   "scripts": {
+    "predev": "npm run data:history",
     "dev": "vite",
+    "prebuild": "npm run data:history",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
@@ -23,6 +25,7 @@
     "data:resorts": "node scripts/build-resorts.ts",
     "data:forecast": "node scripts/ingest.ts",
     "data:obs": "node scripts/ingest-obs.ts",
+    "data:history": "node scripts/build-snow-history.ts",
     "data:reports": "node scripts/ingest-reports.ts",
     "data:bulletin": "node scripts/ingest-bulletin.ts",
     "data:refresh": "node scripts/ingest.ts && node scripts/ingest-obs.ts && node scripts/ingest-reports.ts && npm run data:bulletin"

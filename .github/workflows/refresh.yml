@@ -31,6 +31,8 @@ jobs:
       contents: read
     outputs:
       artifact: github-pages-${{ github.run_attempt }}
+      based_on: ${{ steps.history.outputs.based_on }}
+      next: ${{ steps.seal.outputs.next }}
     env:
       # The site's own address (set in the repository's Pages settings; DNS at Vercel). The
       # github.io address only redirects here, so the published data is read from this one.
@@ -43,6 +45,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # The last successful Pages deployment, not the checkout or an evictable Actions cache,
+      # owns the history. If we cannot verify it, leave that deployment serving unchanged.
+      - name: Restore verified snowfall history
+        id: history
+        run: node scripts/history-checkpoint.ts restore
+      - name: Seed first history with dated observations and reports from the checkout
+        if: steps.history.outputs.based_on == 'legacy'
+        run: node scripts/build-snow-history.ts
       # The forecast refresh takes about 10 minutes on Open-Meteo's free tier, and can be refused:
       # the tier's limits are counted per network address, and this runner shares its address with
       # other projects. So a refresh that fails, or that a push does not need, must never stop
@@ -64,7 +74,11 @@ jobs:
             echo "Reused the forecast published on the site: it is under 12 hours old."
           else
             node scripts/ingest.ts
+            echo 'fresh=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Log prospective forecasts from the completed raw ingest (no network)
+        if: steps.forecast.outputs.fresh == 'true' && steps.forecast.outcome == 'success'
+        run: node scripts/build-snow-history.ts --capture
       - name: Keep the published forecast when the refresh failed
         if: steps.forecast.outcome == 'failure'
         run: |
@@ -92,11 +106,16 @@ jobs:
           # update their observation or collection timestamps just because a job ran.
           curl -fsSL --max-time 15 -o "$RUNNER_TEMP/last-reports.json" "$LIVE/reports.json" || true
           node scripts/ingest-reports.ts "$RUNNER_TEMP/last-reports.json"
+      # npm's prebuild step appends the new reports to the restored ledger and writes each
+      # mountain's history. A history failure blocks publication, not just the individual source.
       # The repository variable PAY_URL, once set to the payment service's address, turns the
       # paywall on and sells Pro on the site. Unset, the site shows everything.
       - run: npm run build
         env:
           VITE_PAY_URL: ${{ vars.PAY_URL }}
+      - name: Attach checksummed archive to the built catalogue
+        id: seal
+        run: node scripts/history-checkpoint.ts seal dist/data
       - uses: actions/upload-pages-artifact@v5
         with:
           # A job retry keeps earlier artifacts under the same run ID. Publish only this attempt.
@@ -112,6 +131,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Retrying just publish after another build went live must not roll back its ledger.
+      - name: Guard against publishing a superseded archive
+        env:
+          LIVE: https://powtracker.app/data
+          BASED_ON: ${{ needs.build.outputs.based_on }}
+          NEXT: ${{ needs.build.outputs.next }}
+        run: node scripts/history-checkpoint.ts guard "$BASED_ON" "$NEXT"
       - id: deploy
         uses: actions/deploy-pages@v5
         with:

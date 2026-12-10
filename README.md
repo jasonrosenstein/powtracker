@@ -71,6 +71,14 @@ best-match forecast, with the direction it blows **from** at that hour (not a gu
 measurement). Wind is fetched only for the open forecast, independently of the snow models.
 A dash means the forecast is unavailable, never dry weather, calm wind, or north.
 
+## Checking yesterday’s forecast
+
+Open a mountain and choose **Snow history**. The archive keeps the first rankings snapshot recorded for each UTC issue date for 45 days, including the 3-, 7- and 14-day totals at the base, middle and summit. The timestamp belongs to the original snapshot, not the day you look it up. When one nearby station supplies an uninterrupted series of measured 24-hour snowfall covering the exact forecast window, the view shows the measured total and how much the prediction was high or low. A missing day, incompatible window or forecast first recorded too late is not a score.
+
+The separate measurement log keeps 365 days of station and resort reports. It can check an individual station’s 24-hour snowfall against a forecast saved before that period began. An operator’s report timestamp does not prove when a snow board was cleared; those records can be shown without a forecast comparison. No sum of overlapping reports, snow-depth change, or missing reading counts as measured snowfall.
+
+`npm run data:history` updates the working archive offline from the available snapshots (also run before `dev` and `build`). The initial `data/history-seed.json.gz` contains only public, dated snow data: the checked-in November reports and the snapshots retrieved December 10, 2026 from the site (December 9 forecast, station readings and resort reports). The December 9 rankings were first saved here **after** the forecast’s opening hour; they are shown, not scored. On Pages, subsequent builds restore a verified checkpoint before adding new issues and measurements. No extra global forecast request is needed. Run `node scripts/check-snow-history-ui.ts` and `node scripts/check-popup-ui.ts` after building for focused browser checks.
+
 ## The mountain itself
 
 Each mountain has a second tab for the day on the hill:

@@ -109,6 +109,7 @@ jobs.push(async()=>{
       const km=(r: Resort)=>Math.hypot((pos.Latitude-r.la)*111.2,(pos.Longitude-r.lo)*111.2*Math.cos(r.la*Math.PI/180))
       const r=italian.reduce((best,r)=>km(r)<km(best)?r:best,italian[0]), dist=km(r)
       if (!(dist<=3) || !Number.isFinite(pos.Altitude) || pos.Altitude<r.b-150 || pos.Altitude>r.t+150) continue
+      reading.elevationM = pos.Altitude
       reading.place+=` · ${dist.toFixed(1)} km from mapped center`
       add([r.id],{kind:'station',source:ltsSource,url:`${lts}/${point.Id}`,checked:now,readings:[reading]})
     }

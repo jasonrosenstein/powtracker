@@ -20,6 +20,7 @@ import { Segmented } from './Controls.tsx'
 import { ConfidenceBars, IconBack, IconLock, IconShare } from './icons.tsx'
 import { Mountain } from './Mountain.tsx'
 import { ResortReport } from './ResortReport.tsx'
+import { SnowHistory } from './SnowHistory.tsx'
 import { SaveButton, SeasonTag } from './Rankings.tsx'
 
 const WINDOW_OF: Partial<Record<Metric, number>> = { w3: 0, w7: 1, w14: 2 }
@@ -63,9 +64,10 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
 }) {
   const { r, f } = row
   const free = plan === 'free'
-  const [tab, setTab] = useState<'snow' | 'mountain'>(() =>
-    ['wind', 'mountain'].includes(new URLSearchParams(location.hash.slice(1)).get('view') ?? '') ? 'mountain' : 'snow',
-  )
+  const [tab, setTab] = useState<'snow' | 'mountain' | 'history'>(() => {
+    const view = new URLSearchParams(location.hash.slice(1)).get('view')
+    return view === 'history' ? 'history' : view === 'wind' || view === 'mountain' ? 'mountain' : 'snow'
+  })
   const [pickedLevel, setPickedLevel] = useState<Level>(initialLevel)
   const level = allowedLevel(plan, pickedLevel)
   const setLevel = (l: Level) => {
@@ -175,14 +177,14 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
 
           <Segmented
             label="What to show for this mountain"
-            options={[{ id: 'snow', label: 'Snow forecast' }, { id: 'mountain', label: 'Mountain and trails' }]}
+            options={[{ id: 'snow', label: 'Snow forecast' }, { id: 'mountain', label: 'Mountain and trails' }, { id: 'history', label: 'Snow history' }]}
             value={tab}
             onChange={setTab}
             grow
           />
 
-          <ResortReport id={r.id} units={units} data={reports} />
-          {tab === 'mountain' ? <Mountain row={row} units={units} dark={dark} /> : <>
+          {tab !== 'history' && <ResortReport id={r.id} units={units} data={reports} />}
+          {tab === 'history' ? <SnowHistory resortId={r.id} units={units} initialWindow={win} initialLevel={li} /> : tab === 'mountain' ? <Mountain row={row} units={units} dark={dark} /> : <>
           <div className="hero" role="group" aria-label="Forecast period">
             {totals.map((t, wi) => free && wi > 0 ? (
               <button key={wi} type="button" className="hero-tile is-locked" aria-pressed={false} onClick={() => onAsk('outlook')}>

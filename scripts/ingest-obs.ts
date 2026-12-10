@@ -237,7 +237,7 @@ async function nohrsc(): Promise<Station[]> {
   const newer = (old: Reading | undefined, at: string) => !old || at > old.at
   // Snow depth: the last 30 hours of reports, newest per station.
   for (const c of await rows('snowdepth', 5)) {
-    const value = Number(c[7])
+    const value = c[7]?.trim() ? Number(c[7]) : NaN
     if (c[8] !== 'cm' || !Number.isFinite(value)) continue
     const at = when(c[6])
     const s = station(c)
@@ -245,7 +245,7 @@ async function nohrsc(): Promise<Station[]> {
   }
   // Snowfall reports say how long they cover: keep the 24- and 72-hour ones.
   for (const c of await rows('snowfall', 5)) {
-    const value = Number(c[7])
+    const value = c[7]?.trim() ? Number(c[7]) : NaN
     if (c[8] !== 'cm' || c[10] !== 'hours' || !Number.isFinite(value)) continue
     const at = when(c[6])
     const s = station(c)
@@ -417,7 +417,9 @@ for (const r of resorts) {
     if (kind === 'change24' && obs.some((o) => o.k === 'new24')) continue
     if (kind === 'change72' && obs.some((o) => o.k === 'new72')) continue
     const reading = hit.s[field]!
-    obs.push({ k: kind, v: Math.round(reading.value), at: reading.at, st: hit.s.name, z: Math.round(hit.s.elevation), km: Math.round(hit.d * 10) / 10, src: hit.s.source })
+    // Keep the precision of measured new snow: rounding 0.3 cm to 0 would log a dry day.
+    const value = kind === 'new24' || kind === 'new72' ? reading.value : Math.round(reading.value)
+    obs.push({ k: kind, v: value, at: reading.at, st: hit.s.name, z: Math.round(hit.s.elevation), km: Math.round(hit.d * 10) / 10, src: hit.s.source })
   }
   if (obs.length) out.resorts[r.id] = obs
 }

@@ -20,7 +20,8 @@ const row = (place: string, at: string | null): Reading => ({ place, at, values:
 export type Parsed = { readings: Reading[]; surface?: string }
 
 export function alterraSnow(body: unknown): Parsed {
-  const r = obj(obj(body).SnowReport), at = iso(str(r.LastUpdate)) // NOT the lift feed’s LastUpdate
+  const r = obj(obj(body).SnowReport), stamp = str(r.LastUpdate) // NOT the lift feed’s LastUpdate
+  const at = /(?:Z|[+-]\d\d:?\d\d)$/i.test(stamp) ? iso(stamp) : null // never infer the CI runner's timezone
   const rows = [['MidMountainArea','Mid-mountain'], ['BaseArea','Base'], ['SummitArea','Summit']].map(([k, fallback]) => {
     const a = obj(r[k]), result = row(str(a.Name) || fallback, at)
     for (const [key, name] of Object.entries({ day:'Last24Hours', closed:'SinceLiftsClosed', twoDays:'Last48Hours', threeDays:'Last72Hours', week:'Last7Days', depth:'Base' }))

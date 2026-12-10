@@ -9,7 +9,7 @@ export type ReportMetric = keyof typeof reportLabels
 // Snow in cm; liquid rain in mm. Keep the operator’s inches as well if published: the two
 // editions of a snow report can be rounded independently and need not convert exactly.
 export type Amount = { metric?: number; inches?: number }
-export type Reading = { place: string; at: string | null; values: Partial<Record<ReportMetric, Amount>>; snowDate?: string; zone?: string; sky?: string; surface?: string }
+export type Reading = { place: string; at: string | null; elevationM?: number; values: Partial<Record<ReportMetric, Amount>>; snowDate?: string; zone?: string; sky?: string; surface?: string }
 export type PublishedReport = {
   kind: 'operator' | 'station'; source: string; url: string; checked: string
   surface?: string; readings: Reading[]
