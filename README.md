@@ -31,6 +31,19 @@ With the build served (`npx vite preview --port 4173`) and Chrome installed, `np
 drives the app on a wide screen and a phone and checks sorting, filters, saved mountains, the
 detail screen and the map animations; `npm run shots` saves screenshots of every view.
 
+## Spotty connections
+
+After a successful web visit, the built site keeps its public app files and one validated
+resort and forecast pair in browser storage, where supported. Reopening the home page offline
+lets you browse rankings and saved mountains. Live map tiles, reports and the latest charts
+still require a connection. No subscription or account requests go into this cache.
+
+A dated warning appears when rankings come from storage or a forecast is at least 24 hours old.
+The app checks again on reconnect and every three hours while visible. A slow live model request
+returns to the snapshot after 12 seconds. Station and opening data have a separate four-second
+deadline. To exercise cold startup, offline reload and recovery in Chrome on two screen sizes,
+run `npm run build && node scripts/check-offline.ts` using the default local build settings.
+
 ## How the numbers are made
 
 1. **Mountains.** `scripts/build-resorts.ts` takes every named, operating downhill ski area from

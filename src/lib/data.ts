@@ -1,7 +1,7 @@
 // Loads the resort list and the forecast snapshot, and joins them into the rows the app sorts,
 // filters and maps.
 import { type Level } from './models.ts'
-import { fetchData } from './origin.ts'
+import { fetchSnapshot } from './origin.ts'
 import { regionOf, type Region } from './regions.ts'
 import { modelSpread } from './snow.ts'
 import type { ForecastFile, Observation, ObservationsFile, Opening, OpeningsFile, PassDef, Resort, ResortForecast, ResortsFile } from './types.ts'
@@ -29,34 +29,83 @@ export interface Dataset {
   source: string
   /** When the station measurements were gathered; null when there are none. */
   measuredAt: Date | null
+  /** Rankings came from this browser's last successful load. */
+  fallback: boolean
+}
+
+type Rankings = { resorts: ResortsFile; forecast: ForecastFile }
+
+// The two files must travel together. A successful HTTP response alone cannot
+// replace a usable copy with a redirect, a broken build or an empty forecast.
+function checked(pair: Rankings): Rankings {
+  const { resorts, forecast } = pair
+  if (!Array.isArray(resorts.resorts) || !Array.isArray(resorts.passes) ||
+      !Array.isArray(forecast.models) || !Number.isFinite(Date.parse(forecast.generated)) ||
+      !resorts.resorts.length || Date.parse(forecast.generated) > Date.now() + 3600_000 ||
+      // Match the three-day coverage requirement in scripts/ingest.ts.
+      resorts.resorts.filter(r => forecast.resorts[r.id]?.n?.[0] > 0).length < resorts.resorts.length * 0.9 ||
+      !resorts.resorts.every(r => typeof r.n === 'string' && Array.isArray(r.p)) ||
+      !Object.values(forecast.resorts).every(f =>
+        [f.w, f.lo, f.hi, f.d, f.p].every(levels => levels?.length === 3 && levels.every(Array.isArray)) &&
+        Array.isArray(f.mm) && Array.isArray(f.n) && Number.isFinite(Date.parse(f.d0)))) {
+    throw new Error('Incomplete forecast snapshot')
+  }
+  return pair
+}
+
+const cacheKey = './data/rankings-v1'
+
+async function previous(): Promise<Rankings | null> {
+  try {
+    const stored = await (await caches.open('powtracker-rankings')).match(cacheKey)
+    return stored ? checked(await stored.json()) : null
+  } catch {
+    return null // Private browsing, no Cache API, or a damaged entry.
+  }
+}
+
+async function rankings(): Promise<Rankings & { fallback: boolean }> {
+  let fresh: Rankings
+  try {
+    const [resorts, forecast] = await Promise.all([fetchSnapshot<ResortsFile>('resorts.json'), fetchSnapshot<ForecastFile>('forecast.json')])
+    fresh = checked({ resorts, forecast })
+  } catch (error) {
+    const cached = await previous()
+    if (!cached) throw error
+    return { ...cached, fallback: true }
+  }
+  const cached = await previous()
+  if (cached && Date.parse(cached.forecast.generated) > Date.parse(fresh.forecast.generated)) {
+    return { ...cached, fallback: true }
+  }
+  try {
+    await (await caches.open('powtracker-rankings')).put(cacheKey, Response.json(fresh))
+  } catch {
+    // Storage is optional. Never discard fresh rankings if the device is full.
+  }
+  return { ...fresh, fallback: false }
 }
 
 export async function loadDataset(): Promise<Dataset> {
-  const get = async <T>(file: string): Promise<T> => {
-    // Skip the HTTP cache: the snapshot is replaced in place twice a day.
-    const res = await fetchData(file, { cache: 'no-cache' })
-    if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`)
-    return (await res.json()) as T
-  }
-  // Measurements are a bonus: the tracker still works when that file is missing.
+  // A slow optional file must not hold the rankings hostage. Station readings
+  // and opening announcements are never restored from a previous visit.
   const noObs: ObservationsFile = { generated: '', sources: [], resorts: {} }
   const noOpenings: OpeningsFile = { season: '', compiled: '', resorts: {} }
-  const [resorts, forecast, obs, openings] = await Promise.all([
-    get<ResortsFile>('resorts.json'),
-    get<ForecastFile>('forecast.json'),
-    get<ObservationsFile>('observations.json').catch(() => noObs),
-    get<OpeningsFile>('openings.json').catch(() => noOpenings),
+  const [{ resorts, forecast, fallback }, obs, openings] = await Promise.all([
+    rankings(),
+    fetchSnapshot<ObservationsFile>('observations.json', 4000).catch(() => noObs),
+    fetchSnapshot<OpeningsFile>('openings.json', 4000).catch(() => noOpenings),
   ])
   const rows: Row[] = resorts.resorts.map((r) => ({
     r,
     f: forecast.resorts[r.id],
-    o: obs.resorts[r.id],
-    op: openings.resorts[r.id],
+    o: Array.isArray(obs?.resorts?.[r.id]) ? obs.resorts[r.id] : undefined,
+    op: openings?.resorts?.[r.id],
     vert: r.t - r.b,
     region: regionOf(r.cc),
     search: `${r.n} ${r.rg} ${r.co}`.toLowerCase(),
   }))
-  return { rows, passes: resorts.passes, generated: new Date(forecast.generated), models: forecast.models, source: resorts.source, measuredAt: obs.generated ? new Date(obs.generated) : null }
+  return { rows, fallback, passes: resorts.passes, generated: new Date(forecast.generated), models: forecast.models, source: resorts.source, measuredAt: Number.isFinite(Date.parse(obs?.generated)) ? new Date(obs.generated) : null }
 }
 
 /** The snowfall figure a row is ranked by: fallen in the last 24 / 72 h, or forecast for 3 / 7 / 14 days. */

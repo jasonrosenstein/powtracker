@@ -2,6 +2,7 @@
 // Open-Meteo in the browser, and the series the detail charts draw from it.
 import { dailyRainAtLevel, dayStartIndex, nowIndex, parseHourly, snowAtLevel, timeAt, windowTotal, type HourlyModels, type LevelSnow, type OpenMeteoLocation, type WindowTotal } from './forecast.ts'
 import { FORECAST_DAYS, MODEL_IDS, WINDOWS_H } from './models.ts'
+import { withTimeout } from './origin.ts'
 import { forecastUrl } from './openmeteo.ts'
 import { LAPSE_C_PER_M, meanSeries, tempAt, windowSum } from './snow.ts'
 import type { Resort } from './types.ts'
@@ -15,7 +16,11 @@ export interface Live {
   hours: number
 }
 
-export async function fetchLive(r: Resort, signal?: AbortSignal): Promise<Live> {
+export function fetchLive(r: Resort, signal?: AbortSignal): Promise<Live> {
+  return withTimeout(12_000, (request) => readLive(r, request), signal)
+}
+
+async function readLive(r: Resort, signal: AbortSignal): Promise<Live> {
   const res = await fetch(forecastUrl([{ lat: r.la, lon: r.lo, elevation: (r.b + r.t) / 2 }]), { signal })
   if (!res.ok) {
     // Open-Meteo explains itself in the body, e.g. which rate limit this network has reached.

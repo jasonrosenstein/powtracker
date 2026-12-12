@@ -5,7 +5,7 @@ import { IconClose, IconMap, IconRank, IconSearch, IconStar, Logo } from './comp
 import { ProButton, usePlan } from './components/Plan.tsx'
 import { Rankings } from './components/Rankings.tsx'
 import { applyFilters, loadDataset, METRICS, NO_FILTERS, sortRows, valueOf, type Dataset, type Filters, type Metric, type Row, type SortKey } from './lib/data.ts'
-import { fmtAgo, useAsync, useLocation, useMediaQuery, usePersisted, useSaved } from './lib/hooks.ts'
+import { fmtAgo, onVisibleInterval, useAsync, useLocation, useMediaQuery, usePersisted, useSaved } from './lib/hooks.ts'
 import { fetchData } from './lib/origin.ts'
 import { reportAge, type ReportFile } from './lib/reports.ts'
 import { MODELS, type Level } from './lib/models.ts'
@@ -72,6 +72,10 @@ function OutlookTeaser({ rows, units, onAsk }: { rows: readonly Row[]; units: Un
 export function App() {
   const [data, setData] = useState<Dataset | null>(null)
   const [error, setError] = useState('')
+  const [now, setNow] = useState(Date.now)
+  const [checking, setChecking] = useState(true)
+  const [revision, setRevision] = useState(0)
+  const refresh = useCallback(() => setRevision(n => n + 1), [])
   const [tab, setTab] = useState<Tab>('rank')
   const [reportsOnly, setReportsOnly] = useState(false)
   // Independent of forecasts: a missing report snapshot must never block the rest of the site.
@@ -81,10 +85,10 @@ export function App() {
     const file: ReportFile = await res.json()
     if (file.version !== 1 || !file.resorts) throw Error('Invalid report snapshot')
     return file
-  }, [])
+  }, [revision])
   const recentOperators = useMemo(() => new Set(reports.status === 'ready' ? Object.entries(reports.data.resorts)
-    .filter(([,items]) => items.some(report => report.kind === 'operator' && report.readings.some(r => reportAge(r.at) === 'recent')))
-    .map(([id]) => id) : []), [reports])
+    .filter(([,items]) => items.some(report => report.kind === 'operator' && report.readings.some(r => reportAge(r.at, now) === 'recent')))
+    .map(([id]) => id) : []), [reports, now])
   const [units, setUnits] = usePersisted<Units>('units', defaultUnits)
   const [metric, setMetricRaw] = usePersisted<Metric>('metric', 'w7')
   const [storedLevel, setLevelRaw] = usePersisted<Level>('level', 'mid')
@@ -100,8 +104,26 @@ export function App() {
   const { plan, ask } = usePlan()
 
   useEffect(() => {
-    loadDataset().then(setData, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-  }, [])
+    const tick = onVisibleInterval(() => setNow(Date.now()), 5 * 60_000)
+    const poll = onVisibleInterval(refresh, 3 * 3600_000)
+    window.addEventListener('online', refresh)
+    return () => { tick(); poll(); window.removeEventListener('online', refresh) }
+  }, [refresh])
+
+  useEffect(() => {
+    let active = true
+    setChecking(true)
+    loadDataset().then((next) => {
+      if (!active) return
+      setData(current => current && current.generated > next.generated ? { ...current, fallback: true } : next)
+      setError('')
+    }, (e: unknown) => {
+      if (active) setError(e instanceof Error ? e.message : String(e))
+    }).finally(() => {
+      if (active) { setChecking(false); setNow(Date.now()) }
+    })
+    return () => { active = false }
+  }, [revision])
 
   // What is remembered may be more than the plan allows (a first visit defaults to 7 days; a
   // subscription can lapse): show the nearest thing the plan does allow.
@@ -148,22 +170,26 @@ export function App() {
 
   const filterKey = JSON.stringify(filters)
   const filtered = useMemo(() => (data ? applyFilters(data.rows, filters) : []), [data, filterKey])
-  const sorted = useMemo(() => sortRows(filtered, order.key, order.desc, metricOk, level, here), [filtered, order, metricOk, level, here])
+  const sorted = useMemo(() => sortRows(filtered, order.key, order.desc, metricOk, level, here), [filtered, order, metricOk, level, here, now])
   // Saved mountains ignore the pass, region and size filters, but the search box still narrows them.
   const savedRows = useMemo(() => {
     if (!data) return []
     const mine = applyFilters(data.rows.filter((row) => saved.includes(row.r.id)), { ...NO_FILTERS, query })
     return sortRows(mine, order.key, order.desc, metricOk, level, here)
-  }, [data, saved, query, order, metricOk, level, here])
+  }, [data, saved, query, order, metricOk, level, here, now])
   const reportedRows = useMemo(() => sorted.filter(row => recentOperators.has(row.r.id)), [sorted, recentOperators])
-  const ranked = reportsOnly ? reportedRows : sorted
+  const ranked = reportsOnly && reports.status === 'ready' ? reportedRows : sorted
   const measured = useMemo(() => ranked.filter((row) => row.o).length, [ranked])
   const openRow = data && openId ? data.rows.find((row) => row.r.id === openId) : undefined
   const closeDetail = useCallback(() => setOpenId(null), [setOpenId])
 
-  if (error) return <div className="fatal">Could not load the forecast data ({error}). Check the connection and reload.</div>
+  const retry = <button type="button" className="link-btn" disabled={checking} onClick={refresh}>{checking ? 'Checking…' : 'Try again'}</button>
+  if (!data && error) return <div className="fatal" role="alert">Could not load the forecast data ({error}). {retry}</div>
   if (!data) return <div className="loading"><Logo size={44} /><p>Loading the latest snow forecast…</p></div>
 
+  // The site refreshes twice a day. Warn after two missed cycles even on a successful fetch.
+  const old = now - data.generated.getTime() >= 24 * 3600_000
+  const fallback = data.fallback || !!error
   const control: ControlState = { rows: data.rows, passes: data.passes, units, setUnits, level, setLevel, filters, setFilters, sort, setSort }
   const listProps = { passes: data.passes, units, dark, metric: metricOk, setMetric: setMetricOnly, level, sort, setSort, here, wide, isSaved, toggleSaved, onOpen: setOpenId }
 
@@ -198,6 +224,12 @@ export function App() {
       {tab !== 'saved' && (wide ? <Controls {...control} /> : <FilterChips {...control} onOpen={setSheet} />)}
 
       <main>
+        {(old || fallback) && (
+          <p className="notice is-warn" role="status">
+            {fallback ? 'Showing saved rankings.' : 'The forecast is overdue.'}{' '}
+            Snapshot from {data.generated.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })} ({fmtAgo(data.generated, now)}). {retry}
+          </p>
+        )}
         {sort.key === 'near' && locating.status === 'asking' && <p className="notice">Finding where you are…</p>}
         {sort.key === 'near' && locating.status === 'failed' && (
           <p className="notice">{locating.message} Sorting by distance needs it, so the list is ranked by snowfall for now. <button type="button" className="link-btn" onClick={locate}>Try again</button></p>
@@ -206,8 +238,8 @@ export function App() {
         {tab === 'rank' && (
           <>
             <p className="summary">
-              <b>{ranked.length.toLocaleString('en-US')}</b> mountains · updated {fmtAgo(data.generated)} · {MODELS.length} weather models
-              {measured > 0 && <> · {measured.toLocaleString('en-US')} with station readings</>}
+              <b>{ranked.length.toLocaleString('en-US')}</b> mountains · updated {fmtAgo(data.generated, now)} · {MODELS.length} weather models
+              {measured > 0 && <> · {measured.toLocaleString('en-US')} with station readings{data.measuredAt && <> collected {fmtAgo(data.measuredAt, now)}</>}</>}
             </p>
             {reports.status === 'ready' && <label className="check"><input type="checkbox" checked={reportsOnly} onChange={e => setReportsOnly(e.target.checked)} /> Only mountains with a resort report in the last 36 hours ({reportedRows.length})</label>}
             {plan === 'free' && <OutlookTeaser rows={data.rows} units={units} onAsk={() => ask('outlook')} />}
@@ -216,7 +248,7 @@ export function App() {
         )}
         {tab === 'saved' && (
           <>
-            <p className="summary"><b>{savedRows.length}</b> saved {savedRows.length === 1 ? 'mountain' : 'mountains'} · updated {fmtAgo(data.generated)}</p>
+            <p className="summary"><b>{savedRows.length}</b> saved {savedRows.length === 1 ? 'mountain' : 'mountains'} · updated {fmtAgo(data.generated, now)}</p>
             <Rankings
               {...listProps}
               rows={savedRows}
