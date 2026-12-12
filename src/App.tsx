@@ -179,6 +179,10 @@ export function App() {
   }, [data, saved, query, order, metricOk, level, here, now])
   const reportedRows = useMemo(() => sorted.filter(row => recentOperators.has(row.r.id)), [sorted, recentOperators])
   const ranked = reportsOnly && reports.status === 'ready' ? reportedRows : sorted
+  // Only offer to reset filters when the same search would actually find mountains.
+  const hiddenMatches = tab === 'rank' && data && query.trim() && !ranked.length &&
+    (filters.passes.length || filters.region || filters.minVert || reportsOnly)
+    ? applyFilters(data.rows, { ...NO_FILTERS, query }).length : 0
   const measured = useMemo(() => ranked.filter((row) => row.o).length, [ranked])
   const openRow = data && openId ? data.rows.find((row) => row.r.id === openId) : undefined
   const closeDetail = useCallback(() => setOpenId(null), [setOpenId])
@@ -191,7 +195,7 @@ export function App() {
   const old = now - data.generated.getTime() >= 24 * 3600_000
   const fallback = data.fallback || !!error
   const control: ControlState = { rows: data.rows, passes: data.passes, units, setUnits, level, setLevel, filters, setFilters, sort, setSort }
-  const listProps = { passes: data.passes, units, dark, metric: metricOk, setMetric: setMetricOnly, level, sort, setSort, here, wide, isSaved, toggleSaved, onOpen: setOpenId }
+  const listProps = { filterKey: JSON.stringify([filterKey, reportsOnly]), passes: data.passes, units, dark, metric: metricOk, setMetric: setMetricOnly, level, sort, setSort, here, wide, isSaved, toggleSaved, onOpen: setOpenId }
 
   return (
     <div className={`app is-${tab}`}>
@@ -243,7 +247,15 @@ export function App() {
             </p>
             {reports.status === 'ready' && <label className="check"><input type="checkbox" checked={reportsOnly} onChange={e => setReportsOnly(e.target.checked)} /> Only mountains with a resort report in the last 36 hours ({reportedRows.length})</label>}
             {plan === 'free' && <OutlookTeaser rows={data.rows} units={units} onAsk={() => ask('outlook')} />}
-            <Rankings {...listProps} rows={ranked} empty={<><b>No mountains match.</b><span>Try a different search or loosen the filters.</span></>} />
+            <Rankings {...listProps} rows={ranked} empty={hiddenMatches ? (
+              <>
+                <b>{hiddenMatches === 1 ? 'One mountain matches' : `${hiddenMatches} mountains match`} outside your filters.</b>
+                <button type="button" className="primary-btn" onClick={() => {
+                  setFilters({ ...NO_FILTERS, query })
+                  setReportsOnly(false)
+                }}>Clear filters and keep search</button>
+              </>
+            ) : <><b>No mountains match.</b><span>Try a different search or loosen the filters.</span></>} />
           </>
         )}
         {tab === 'saved' && (

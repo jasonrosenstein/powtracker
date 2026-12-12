@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyFilters, biggestStorm, confidenceOf, distanceKm, measuredDepth, measuredFall, openingLine, snowOf, sortRows, spreadOf, valueOf, type Filters, type Row } from './data.ts'
+import { applyFilters, searchIndex, biggestStorm, confidenceOf, distanceKm, measuredDepth, measuredFall, openingLine, snowOf, sortRows, spreadOf, valueOf, type Filters, type Row } from './data.ts'
 import { snowClass, snowColor, snowRadius, snowScale } from './scale.ts'
 import type { Observation, ResortForecast } from './types.ts'
 
@@ -26,7 +26,7 @@ function row(n: string, b: number, t: number, opts: { f?: ResortForecast; p?: st
     op: undefined,
     vert: t - b,
     region: opts.region ?? 'North America',
-    search: `${n} utah united states`.toLowerCase(),
+    search: searchIndex({ n, rg: 'Utah', co: 'United States' }),
   }
 }
 
@@ -199,6 +199,34 @@ describe('applyFilters', () => {
     expect(names({ passes: ['ikon'], region: 'Europe' })).toEqual(['Zermatt'])
     expect(names({ minVert: 1000 })).toEqual(['Vail', 'Zermatt'])
     expect(names({ query: '  VAI ' })).toEqual(['Vail'])
+  })
+})
+
+describe('international mountain search', () => {
+  const rows = ['Sölden', 'Tignes - Val d\'Isère', 'St. Anton/Stuben', 'Mont-Sainte-Anne', 'Åre', 'Ski Area', '白馬コルチナ', 'ガーラ'].map(name => row(name, 1, 500))
+  const names = (query: string) => applyFilters(rows, { ...NONE, query }).map(r => r.r.n)
+
+  it('accepts unaccented, decomposed and German spellings without changing display names', () => {
+    for (const query of ['solden', 'soelden', 'SO\u0308LDEN']) expect(names(query)).toEqual(['Sölden'])
+    expect(names('Åre')).toEqual(['Åre'])
+    const places = [row('Åre', 0, 100, { region: 'Europe' }), row('Ski Area', 0, 100)]
+    expect(applyFilters(places, { ...NONE, query: 'Åre', region: 'North America' })).toEqual([])
+  })
+
+  it('matches every term across fields and preserves the other filters', () => {
+    for (const q of ['Val d’Isère', 'val disere', ' Utah   Isere  val ', 'Val d Isere']) expect(names(q)).toEqual(["Tignes - Val d'Isère"])
+    expect(names('st anton')).toEqual(['St. Anton/Stuben'])
+    expect(names('mont sainte anne')).toEqual(['Mont-Sainte-Anne'])
+    expect(names('solden nowhere')).toEqual([])
+    expect(applyFilters(rows, { ...NONE, query: 'solden', region: 'Europe' })).toEqual([])
+    expect(applyFilters(rows, { ...NONE, query: 'solden', passes: ['epic'] })).toEqual([])
+    expect(applyFilters(rows, { ...NONE, query: 'solden', minVert: 500 })).toEqual([])
+  })
+
+  it('keeps Japanese names and their voicing marks distinct', () => {
+    expect(names('白馬')).toEqual(['白馬コルチナ'])
+    expect(names('ガーラ')).toEqual(['ガーラ'])
+    expect(names('カーラ')).toEqual([])
   })
 })
 

@@ -14,6 +14,7 @@ import { usePlan } from './Plan.tsx'
 const PAGE = 50
 
 export interface RankingsProps {
+  filterKey: string
   rows: readonly Row[]
   passes: readonly PassDef[]
   units: Units
@@ -65,8 +66,9 @@ export function Rankings(p: RankingsProps) {
   const sparkDays = plan === 'pro' ? 14 : FREE_DAYS
   const [shown, setShown] = useState(PAGE)
   const sentinel = useRef<HTMLDivElement>(null)
-  // A new filter or sort starts again from the top of the list.
-  useEffect(() => setShown(PAGE), [p.rows])
+  // Only a change of view resets pagination. Updating forecast age also
+  // produces a new rows array and must not remove pages the user loaded.
+  useEffect(() => setShown(PAGE), [p.filterKey, p.sort.key, p.sort.desc, p.metric, p.level])
   const more = p.rows.length > shown
   useEffect(() => {
     const el = sentinel.current

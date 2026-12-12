@@ -16,7 +16,7 @@ export interface Row {
   op: Opening | undefined
   vert: number
   region: Region | null
-  /** Lower-cased text the search box matches against. */
+  /** Searchable place names and their spelling variants, prepared once per snapshot. */
   search: string
 }
 
@@ -103,7 +103,7 @@ export async function loadDataset(): Promise<Dataset> {
     op: openings?.resorts?.[r.id],
     vert: r.t - r.b,
     region: regionOf(r.cc),
-    search: `${r.n} ${r.rg} ${r.co}`.toLowerCase(),
+    search: searchIndex(r),
   }))
   return { rows, fallback, passes: resorts.passes, generated: new Date(forecast.generated), models: forecast.models, source: resorts.source, measuredAt: Number.isFinite(Date.parse(obs?.generated)) ? new Date(obs.generated) : null }
 }
@@ -242,14 +242,38 @@ export interface Filters {
 
 export const NO_FILTERS: Filters = { passes: [], region: '', minVert: 0, query: '' }
 
+// A phone may insert a curly apostrophe. Treat hyphens, slashes and repeated
+// spaces alike, while preserving scripts such as Japanese and Cyrillic.
+function words(text: string): string {
+  return text.normalize('NFC').toLowerCase().replace(/['’‘`]/g, '').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
+}
+
+function foldLatin(text: string): string {
+  return text.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+    .replace(/ß/g, 'ss').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
+}
+
+export function searchIndex(r: Pick<Resort, 'n' | 'rg' | 'co'>): string {
+  const place = words(`${r.n} ${r.rg} ${r.co}`)
+  const plain = foldLatin(place)
+  const german = foldLatin(place.replace(/([äöü])/g, '$1e'))
+  return [...new Set([place, plain, german])].join(' ')
+}
+
 export function applyFilters(rows: readonly Row[], f: Filters): Row[] {
-  const q = f.query.trim().toLowerCase()
+  const query = words(f.query)
+  const plain = foldLatin(query)
+  // “Åre” is a precise name. Avoid burying it among every “ski area”, but
+  // still let “Québec” find the catalogue's unaccented region “Quebec”.
+  const native = query.split(' ')
+  const preferNative = query !== plain && rows.some(row => native.every(term => row.search.includes(term)))
+  const terms = preferNative ? native : plain ? plain.split(' ') : []
   return rows.filter(
     (row) =>
       (f.passes.length === 0 || row.r.p.some((p) => f.passes.includes(p))) &&
       (f.region === '' || row.region === f.region) &&
       row.vert >= f.minVert &&
-      (q === '' || row.search.includes(q)),
+      terms.every(term => row.search.includes(term)),
   )
 }
 
