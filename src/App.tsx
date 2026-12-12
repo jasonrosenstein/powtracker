@@ -97,7 +97,7 @@ export function App() {
   const [sortRaw, setSortRaw] = useState<{ key: SortKey; desc: boolean }>({ key: 'snow', desc: true })
   const [sheet, setSheet] = useState<SheetSection | null>(null)
   const [openId, setOpenId] = useOpenResort()
-  const { saved, isSaved, toggle: toggleSavedRaw } = useSaved()
+  const { saved, isSaved, toggle: toggleSavedRaw, temporary } = useSaved()
   const [locating, locate] = useLocation()
   const wide = useMediaQuery('(min-width: 1000px)')
   const dark = useMediaQuery('(prefers-color-scheme: dark)')
@@ -158,11 +158,11 @@ export function App() {
     if (s.key === 'near' && locating.status !== 'ready') locate()
     setSortRaw(s)
   })
-  const toggleSaved = (id: string) => {
-    const feature = isSaved(id) ? null : savingNeeds(plan, saved.length)
+  const toggleSaved = (id: string) => toggleSavedRaw(id, count => {
+    const feature = savingNeeds(plan, count)
     if (feature) ask(feature)
-    else toggleSavedRaw(id)
-  }
+    return !feature
+  })
   const here = locating.status === 'ready' ? locating.here : null
 
   // Until a position is known, "nearest to me" falls back to the snowfall ranking.
@@ -172,11 +172,12 @@ export function App() {
   const filtered = useMemo(() => (data ? applyFilters(data.rows, filters) : []), [data, filterKey])
   const sorted = useMemo(() => sortRows(filtered, order.key, order.desc, metricOk, level, here), [filtered, order, metricOk, level, here, now])
   // Saved mountains ignore the pass, region and size filters, but the search box still narrows them.
+  const available = useMemo(() => data?.rows.filter(row => saved.includes(row.r.id)) ?? [], [data, saved])
+  const missing = saved.length - available.length
   const savedRows = useMemo(() => {
-    if (!data) return []
-    const mine = applyFilters(data.rows.filter((row) => saved.includes(row.r.id)), { ...NO_FILTERS, query })
+    const mine = applyFilters(available, { ...NO_FILTERS, query })
     return sortRows(mine, order.key, order.desc, metricOk, level, here)
-  }, [data, saved, query, order, metricOk, level, here, now])
+  }, [available, query, order, metricOk, level, here, now])
   const reportedRows = useMemo(() => sorted.filter(row => recentOperators.has(row.r.id)), [sorted, recentOperators])
   const ranked = reportsOnly && reports.status === 'ready' ? reportedRows : sorted
   // Only offer to reset filters when the same search would actually find mountains.
@@ -228,6 +229,11 @@ export function App() {
       {tab !== 'saved' && (wide ? <Controls {...control} /> : <FilterChips {...control} onOpen={setSheet} />)}
 
       <main>
+        {temporary && (
+          <p className="notice is-warn" role="status">
+            Browser storage is unavailable. Changes to saved mountains will last only in this tab until you reload.
+          </p>
+        )}
         {(old || fallback) && (
           <p className="notice is-warn" role="status">
             {fallback ? 'Showing saved rankings.' : 'The forecast is overdue.'}{' '}
@@ -260,13 +266,21 @@ export function App() {
         )}
         {tab === 'saved' && (
           <>
-            <p className="summary"><b>{savedRows.length}</b> saved {savedRows.length === 1 ? 'mountain' : 'mountains'} · updated {fmtAgo(data.generated, now)}</p>
+            {missing > 0 && (
+              <p className="notice is-warn" role="status">
+                {missing} saved {missing === 1 ? 'mountain is' : 'mountains are'} missing from these rankings. Your list is unchanged.{' '}
+                <button type="button" className="link-btn" disabled={checking} onClick={refresh}>Refresh rankings</button>
+              </p>
+            )}
+            <p className="summary"><b>{savedRows.length} of {saved.length}</b> saved {saved.length === 1 ? 'mountain' : 'mountains'} · updated {fmtAgo(data.generated, now)}</p>
             <Rankings
               {...listProps}
               rows={savedRows}
               empty={
-                saved.length > 0 ? (
-                  <><b>None of your saved mountains match.</b><span>Clear the search to see all {saved.length}.</span></>
+                available.length > 0 ? (
+                  <><b>None of your saved mountains match.</b><button type="button" className="primary-btn" onClick={() => setQuery('')}>Show all saved mountains</button></>
+                ) : missing > 0 ? (
+                  <b>No saved mountains are available in this snapshot.</b>
                 ) : (
                   <><IconStar size={30} /><b>No saved mountains yet.</b><span>Tap the star on any mountain to keep it here.</span><button type="button" className="primary-btn" onClick={() => setTab('rank')}>Browse the rankings</button></>
                 )

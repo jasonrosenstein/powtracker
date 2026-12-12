@@ -29,12 +29,73 @@ export function usePersisted<T>(key: string, initial: T | (() => T)): [T, (v: T)
   return [value, set]
 }
 
-/** Saved mountains: ids kept in this browser. */
-export function useSaved(): { saved: readonly string[]; isSaved: (id: string) => boolean; toggle: (id: string) => void } {
-  const [saved, setSaved] = usePersisted<string[]>('saved', [])
+const SAVED_KEY = 'pow:saved'
+
+function readSaved(): string[] | null {
+  let raw
+  try {
+    raw = localStorage.getItem(SAVED_KEY)
+  } catch {
+    return null // Access denied. Never overwrite an unreadable list.
+  }
+  if (!raw) return []
+  try {
+    const ids: unknown = JSON.parse(raw)
+    return Array.isArray(ids)
+      ? [...new Set(ids.filter((id): id is string => typeof id === 'string' && !!id.trim()))]
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** Keep tabs and restored pages in sync. A failed write leaves a usable tab-local list. */
+export function useSaved() {
+  const [saved, setSaved] = useState(() => readSaved() ?? [])
+  const [temporary, setTemporary] = useState(false)
   const isSaved = useCallback((id: string) => saved.includes(id), [saved])
-  const toggle = useCallback((id: string) => setSaved(saved.includes(id) ? saved.filter((x) => x !== id) : [...saved, id]), [saved, setSaved])
-  return { saved, isSaved, toggle }
+  useEffect(() => {
+    if (temporary) return
+    const sync = () => {
+      const ids = readSaved()
+      if (ids) setSaved(ids)
+    }
+    const changed = (e: StorageEvent) => {
+      if (e.key === SAVED_KEY || e.key === null) sync()
+    }
+    window.addEventListener('storage', changed)
+    window.addEventListener('pageshow', sync)
+    document.addEventListener('visibilitychange', sync)
+    sync()
+    return () => {
+      window.removeEventListener('storage', changed)
+      window.removeEventListener('pageshow', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [temporary])
+
+  const toggle = (id: string, allowAdd: (count: number) => boolean) => {
+    const stored = temporary ? null : readSaved()
+    const current = stored ?? saved
+    // Honor the displayed button's intent even if a storage event is still queued.
+    const removing = isSaved(id)
+    if (removing !== current.includes(id) || (!removing && !allowAdd(current.length))) {
+      setSaved(current)
+      return
+    }
+    const next = removing ? current.filter(x => x !== id) : [...current, id]
+    setSaved(next)
+    if (stored) {
+      try {
+        localStorage.setItem(SAVED_KEY, JSON.stringify(next))
+        return
+      } catch {
+        // A full store can still be readable. Keep later edits in memory too.
+      }
+    }
+    setTemporary(true)
+  }
+  return { saved, isSaved, toggle, temporary }
 }
 
 export type Locating = { status: 'idle' } | { status: 'asking' } | { status: 'ready'; here: LatLon } | { status: 'failed'; message: string }
