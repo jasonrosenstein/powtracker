@@ -65,6 +65,30 @@ describe('last good rankings', () => {
     await expect(loadDataset()).rejects.toThrow('offline')
   })
 
+  it('does not hang on a stalled database open and keeps the Cache API fallback', async () => {
+    vi.useFakeTimers()
+    const old = cache()
+    vi.stubGlobal('indexedDB', { open: () => ({}) })
+    network()
+    const fresh = loadDataset()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect((await fresh).fallback).toBe(false)
+    expect(old.put).toHaveBeenCalledOnce()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(Error('offline')))
+    const offline = loadDataset()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect((await offline).fallback).toBe(true)
+  })
+
+  it('returns fresh rankings when Cache Storage hangs', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('caches', { open: () => new Promise(() => {}) })
+    network()
+    const fresh = loadDataset()
+    await vi.advanceTimersByTimeAsync(4500)
+    expect((await fresh).rows).toHaveLength(1)
+  })
+
   it('bounds an optional station request without losing the rankings', async () => {
     vi.useFakeTimers()
     network(forecast, hang)

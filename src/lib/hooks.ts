@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LatLon } from './data.ts'
 
 /**
@@ -52,13 +52,15 @@ function readSaved(): string[] | null {
 /** Keep tabs and restored pages in sync. A failed write leaves a usable tab-local list. */
 export function useSaved() {
   const [saved, setSaved] = useState(() => readSaved() ?? [])
+  // A rejected write can occur while another click is waiting for the lock.
+  const tabOnly = useRef<string[] | null>(null)
   const [temporary, setTemporary] = useState(false)
   const isSaved = useCallback((id: string) => saved.includes(id), [saved])
   useEffect(() => {
     if (temporary) return
     const sync = () => {
       const ids = readSaved()
-      if (ids) setSaved(ids)
+      if (ids && !tabOnly.current) setSaved(ids)
     }
     const changed = (e: StorageEvent) => {
       if (e.key === SAVED_KEY || e.key === null) sync()
@@ -74,26 +76,46 @@ export function useSaved() {
     }
   }, [temporary])
 
-  const toggle = (id: string, allowAdd: (count: number) => boolean) => {
-    const stored = temporary ? null : readSaved()
-    const current = stored ?? saved
-    // Honor the displayed button's intent even if a storage event is still queued.
+  const toggle = async (id: string, allowAdd: (count: number) => boolean) => {
+    // Capture intent while the button still reflects what the user clicked. Read,
+    // check the plan and write inside one exclusive section across same-origin tabs.
     const removing = isSaved(id)
-    if (removing !== current.includes(id) || (!removing && !allowAdd(current.length))) {
-      setSaved(current)
-      return
-    }
-    const next = removing ? current.filter(x => x !== id) : [...current, id]
-    setSaved(next)
-    if (stored) {
-      try {
-        localStorage.setItem(SAVED_KEY, JSON.stringify(next))
+    const apply = () => {
+      const stored = tabOnly.current ? null : readSaved()
+      const current = stored ?? tabOnly.current ?? saved
+      if (removing !== current.includes(id) || (!removing && !allowAdd(current.length))) {
+        setSaved(current)
         return
-      } catch {
-        // A full store can still be readable. Keep later edits in memory too.
       }
+      const next = removing ? current.filter(x => x !== id) : [...current, id]
+      if (stored) {
+        try {
+          localStorage.setItem(SAVED_KEY, JSON.stringify(next))
+        } catch {
+          tabOnly.current = next
+        }
+      } else {
+        tabOnly.current = next
+      }
+      if (tabOnly.current) setTemporary(true)
+      setSaved(next)
     }
-    setTemporary(true)
+
+    if (tabOnly.current) return apply()
+    let entered = false
+    try {
+      if (navigator.locks) {
+        await navigator.locks.request(SAVED_KEY, () => {
+          entered = true
+          apply()
+        })
+        return
+      }
+    } catch (error) {
+      // Some embedded browsers expose locks but disallow acquiring them.
+      if (entered) throw error
+    }
+    apply()
   }
   return { saved, isSaved, toggle, temporary }
 }

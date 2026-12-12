@@ -75,27 +75,45 @@ async function exercise(type, width, code) {
       await page.addScriptTag({content:code})
       return page
     }
+    // Hold the shared lock until both tabs have acted on the same view. This
+    // deterministically exercises a contested write without relying on timing.
+    async function simultaneous(a, b, left, right) {
+      const before = await read(a)
+      await a.evaluate(() => new Promise(acquired => {
+        navigator.locks.request('pow:saved', () => new Promise(release => {
+          window.release = release
+          acquired()
+        }))
+      }))
+      try {
+        await Promise.all([button(a, left).press('Enter'), button(b, right).click()])
+        assert.deepEqual(await read(a), before)
+      } finally {
+        await a.evaluate(() => window.release())
+      }
+      // Drain the queue before asserting branch-specific results.
+      await b.evaluate(() => navigator.locks.request('pow:saved', () => {}))
+    }
     const a = await open({initial:null})
     await button(a, 'Save Pine').waitFor()
     const b = await open()
     await button(b, 'Save Pine').waitFor()
+    await simultaneous(a, b, 'Save Pine', 'Save Birch')
+    await button(a, 'Remove Birch from saved').waitFor()
+    await button(b, 'Remove Pine from saved').waitFor()
+    assert.deepEqual((await read(a)).sort(), ['a','b'])
+    // Two people clicking the same visible Remove button must not add it back.
+    await simultaneous(a, b, 'Remove Pine from saved', 'Remove Pine from saved')
+    await button(a, 'Save Pine').waitFor()
+    await button(b, 'Save Pine').waitFor()
+    assert.deepEqual(await read(a), ['b'])
     await button(a, 'Save Pine').press('Enter')
     await button(b, 'Remove Pine from saved').waitFor()
-    await button(b, 'Save Birch').click()
-    await button(a, 'Remove Birch from saved').waitFor()
-    assert.deepEqual(await read(a), ['a','b'])
     await b.close()
-    // An evicted forecast must not evict localStorage saves. Exercise both paths.
-    const evicted = width < 500
-    if (evicted) await a.evaluate(() => caches.delete('powtracker-rankings'))
+
+    // Test restored rankings across a real navigation even after Cache API eviction.
+    await a.evaluate(() => caches.delete('powtracker-rankings'))
     const c = await open({offline:true}, a)
-    if (evicted) {
-      await c.getByRole('alert').waitFor()
-      await c.evaluate(() => { window.offline = false })
-      await button(c, 'Try again').click()
-      await button(c, 'Remove Pine from saved').waitFor()
-      await c.evaluate(() => { window.offline = true; window.dispatchEvent(new Event('online')) })
-    }
     await c.getByText(/Showing saved rankings/).waitFor()
     await saved(c)
     await button(c, 'Remove Birch from saved').click()
@@ -107,6 +125,37 @@ async function exercise(type, width, code) {
     assert.deepEqual(await read(c), ['a'])
     await c.evaluate(() => { window.missing = null })
     await button(c, 'Refresh rankings').click()
+    await button(c, 'Remove Pine from saved').waitFor()
+    // Evict both forecast stores. A cold failure must preserve the user's
+    // localStorage saves and recover from the in-page Retry button.
+    await c.evaluate(async () => {
+      await caches.delete('powtracker-rankings')
+      await new Promise((resolve, reject) => {
+        const deletion = indexedDB.deleteDatabase('powtracker-rankings')
+        deletion.onsuccess = resolve
+        deletion.onerror = deletion.onblocked = reject
+      })
+    })
+    await open({offline:true}, c)
+    await c.getByRole('alert').waitFor()
+    assert.deepEqual(await read(c), ['a'])
+    await c.evaluate(() => {
+      window.offline = false
+      window.restoreDatabase = window.indexedDB
+      Object.defineProperty(window, 'indexedDB', {configurable:true, value:undefined})
+    })
+    await button(c, 'Try again').click()
+    await button(c, 'Remove Pine from saved').waitFor()
+    // A previous Cache API-only visit can migrate while the network is down.
+    await c.evaluate(() => {
+      Object.defineProperty(window, 'indexedDB', {configurable:true, value:window.restoreDatabase})
+      window.offline = true
+      window.dispatchEvent(new Event('online'))
+    })
+    await c.getByText(/Showing saved rankings/).waitFor()
+    await c.evaluate(() => caches.delete('powtracker-rankings'))
+    await open({offline:true}, c)
+    await c.getByText(/Showing saved rankings/).waitFor()
     await button(c, 'Remove Pine from saved').waitFor()
     await c.close()
 
@@ -126,7 +175,7 @@ async function exercise(type, width, code) {
     // Simulate a second tab writing before this one receives the storage event.
     await free.evaluate(() => localStorage.setItem('pow:saved', '["a"]'))
     await button(free, 'Save Birch').click()
-    assert.equal(await free.evaluate(() => window.asked), 'saved')
+    await free.waitForFunction(() => window.asked === 'saved')
     assert.deepEqual(await read(free), ['a'])
     await button(free, 'Remove Pine from saved').waitFor()
     await free.evaluate(() => {
@@ -134,6 +183,23 @@ async function exercise(type, width, code) {
       window.dispatchEvent(new Event('pageshow'))
     })
     await button(free, 'Save Pine').waitFor()
+    const other = await open({plan:'free'})
+    await button(other, 'Save Birch').waitFor()
+    await free.evaluate(() => { window.asked = null })
+    await simultaneous(free, other, 'Save Pine', 'Save Birch')
+    const claims = await Promise.all([free, other].map(page => page.evaluate(() => window.asked)))
+    assert.equal(claims.filter(value => value === 'saved').length, 1)
+    assert.equal((await read(free)).length, 1)
+    await other.close()
+    await free.close()
+    const denied = await open({initial:[]})
+    await button(denied, 'Save Pine').waitFor()
+    await denied.evaluate(() => Object.defineProperty(navigator, 'locks', {
+      get() { throw new Error('Locks blocked by browser') },
+    }))
+    await button(denied, 'Save Pine').click()
+    await button(denied, 'Remove Pine from saved').waitFor()
+    assert.deepEqual(await read(denied), ['a'])
     assert.deepEqual(errors, [])
     console.log(type.name(), width, 'saved checks passed')
   } finally { await browser.close() }

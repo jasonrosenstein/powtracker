@@ -55,35 +55,108 @@ function checked(pair: Rankings): Rankings {
 
 const cacheKey = './data/rankings-v1'
 
-async function previous(): Promise<Rankings | null> {
+// Cache Storage can be unavailable or stalled during mobile startup.
+async function legacyCache<T>(use: (cache: Cache) => Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const stored = await (await caches.open('powtracker-rankings')).match(cacheKey)
-    return stored ? checked(await stored.json()) : null
+    return await Promise.race([
+      caches.open('powtracker-rankings').then(use),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 2000) }),
+    ])
   } catch {
-    return null // Private browsing, no Cache API, or a damaged entry.
+    return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 
+// A mobile browser can drop Cache Storage entries on navigation even while
+// IndexedDB remains available. Use one transactional record so concurrent refreshes
+// cannot pair unrelated files or let an older tab roll back a newer forecast.
+function keepLatest(candidate: Rankings | null): Promise<Rankings | null> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('powtracker-rankings', 1)
+    let transaction: IDBTransaction | undefined
+    let finished = false
+    const timeout = setTimeout(fail, 2000)
+    function fail() {
+      if (finished) return
+      finished = true
+      clearTimeout(timeout)
+      try { transaction?.abort() } catch { /* already closed */ }
+      reject(new Error('Forecast storage unavailable'))
+    }
+    request.onerror = request.onblocked = fail
+    request.onupgradeneeded = () => request.result.createObjectStore('snapshots')
+    request.onsuccess = () => {
+      const db = request.result
+      try {
+        if (finished) return
+        const tx = db.transaction('snapshots', candidate ? 'readwrite' : 'readonly')
+        transaction = tx
+        const store = tx.objectStore('snapshots')
+        let best = candidate
+        tx.onabort = fail
+        tx.oncomplete = () => {
+          finished = true
+          clearTimeout(timeout)
+          resolve(best)
+        }
+        const read = store.get(cacheKey)
+        read.onsuccess = () => {
+          if (finished) return
+          if (read.result) {
+            try {
+              const saved = checked(read.result)
+              if (!candidate || Date.parse(saved.forecast.generated) > Date.parse(candidate.forecast.generated)) {
+                best = saved
+                return
+              }
+            } catch { /* Replace damaged data only with a validated pair. */ }
+          }
+          if (candidate) {
+            try { store.put(candidate, cacheKey) } catch { fail() }
+          }
+        }
+      } catch {
+        fail()
+      } finally {
+        // Closing the connection lets pending transactions finish and permits eviction.
+        db.close()
+      }
+    }
+  })
+}
+
 async function rankings(): Promise<Rankings & { fallback: boolean }> {
-  let fresh: Rankings
+  let fresh: Rankings | null = null
+  let failure: unknown
   try {
     const [resorts, forecast] = await Promise.all([fetchSnapshot<ResortsFile>('resorts.json'), fetchSnapshot<ForecastFile>('forecast.json')])
     fresh = checked({ resorts, forecast })
   } catch (error) {
-    const cached = await previous()
-    if (!cached) throw error
-    return { ...cached, fallback: true }
+    failure = error
   }
-  const cached = await previous()
-  if (cached && Date.parse(cached.forecast.generated) > Date.parse(fresh.forecast.generated)) {
-    return { ...cached, fallback: true }
-  }
+
+  // Migrate the previous Cache API entry only after IndexedDB commits. Keep
+  // the original fallback for restricted browsers without usable IndexedDB.
+  const cached = await legacyCache(async cache => {
+    const stored = await cache.match(cacheKey)
+    return stored ? checked(await stored.json()) : null
+  })
+  const candidate = cached && (!fresh || Date.parse(cached.forecast.generated) > Date.parse(fresh.forecast.generated))
+    ? cached : fresh
+  let best = candidate
   try {
-    await (await caches.open('powtracker-rankings')).put(cacheKey, Response.json(fresh))
+    best = await keepLatest(candidate)
+    if (cached) void legacyCache(cache => cache.delete(cacheKey))
   } catch {
-    // Storage is optional. Never discard fresh rankings if the device is full.
+    if (candidate && candidate === fresh) {
+      await legacyCache(cache => cache.put(cacheKey, Response.json(candidate)))
+    }
   }
-  return { ...fresh, fallback: false }
+  if (!best) throw failure
+  return { ...best, fallback: best !== fresh }
 }
 
 export async function loadDataset(): Promise<Dataset> {

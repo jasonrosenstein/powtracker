@@ -44,6 +44,17 @@ returns to the snapshot after 12 seconds. Station and opening data have a separa
 deadline. To exercise cold startup, offline reload and recovery in Chrome on two screen sizes,
 run `npm run build && node scripts/check-offline.ts` using the default local build settings.
 
+To test two windows and mobile recovery with synthetic forecasts, run
+`node scripts/check-saved.cjs` with Playwright Chromium and WebKit installed. The test
+includes concurrent saves and removals, the free plan limit, an offline reload, migration
+from Cache Storage, and a cold retry after both ranking stores have been cleared.
+
+On browsers with Web Locks, the app serializes changes to saved mountains across windows
+of the same origin. If locks are unavailable, saves still work but simultaneous edits can
+conflict. Rankings use one IndexedDB record with Cache Storage as a fallback. Offline web
+startup also needs the installed app shell. If the browser evicts the shell or all rankings,
+reconnect and reload. Saved mountain IDs remain separate from the forecast.
+
 ## How the numbers are made
 
 1. **Mountains.** `scripts/build-resorts.ts` takes every named, operating downhill ski area from
