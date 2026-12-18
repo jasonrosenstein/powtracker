@@ -15,7 +15,7 @@ const PERIOD: Record<SnowHistoryRecord['period'], string> = {
 
 function Entry({ record: r, units }: { record: SnowHistoryRecord; units: Units }) {
   const f = r.forecast
-  const error = f ? f.cm - r.measuredCm : null
+  const error = f && !r.conflict ? f.cm - r.measuredCm : null
   const site = [r.site, r.elevationM != null ? fmtElev(r.elevationM, units) : null, r.distanceKm != null ? `${r.distanceKm} km from resort` : null].filter(Boolean).join(' · ')
   return <li>
     <b>{PERIOD[r.period]}</b> <span className="history-time">· <time dateTime={r.at}>{stamp(r.at)}</time></span>
@@ -25,6 +25,7 @@ function Entry({ record: r, units }: { record: SnowHistoryRecord; units: Units }
       {error !== null && <div><dt>Forecast error</dt><dd>{forecastError(error, units)}</dd></div>}
     </dl>
     <p>{r.kind === 'operator' ? 'Resort report' : 'Station'}: {site}{r.source && <> · {r.url && /^https?:\/\//i.test(r.url) ? <a href={r.url} target="_blank" rel="noreferrer">{r.source}</a> : r.source}</>}</p>
+    {r.conflict && <p>Not scored: stations disagree for this 24-hour window and elevation band.</p>}
     {r.snowDate && <p>Source’s local snowfall date: {r.snowDate}</p>}
     {f && <p>Forecast saved {stamp(f.issuedAt)} at {fmtElev(f.elevationM, units)}.{r.start && ` Measurement window began ${stamp(r.start)}.`}</p>}
   </li>
@@ -42,7 +43,7 @@ export function SnowHistory({ resortId, units, initialWindow, initialLevel }: { 
     return file as { records: SnowHistoryRecord[]; outlooks: SnowOutlook[] }
   }, [resortId, attempt])
   const records = state.status === 'ready' ? state.data.records : []
-  const matched = records.filter(r => r.forecast != null)
+  const matched = records.filter(r => r.forecast != null && !r.conflict)
   const meanError = matched.length ? matched.reduce((sum, r) => sum + Math.abs(r.forecast!.cm - r.measuredCm), 0) / matched.length : null
   const rows = matchedOnly ? matched : records
   return <>

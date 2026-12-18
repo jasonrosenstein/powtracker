@@ -9,6 +9,8 @@ import type { SnowHistoryFile } from '../src/lib/snow-history.ts'
 import { advance, collect, emptyState, project, type ForecastRun } from './lib/snow-history.ts'
 import { encode, decode, LOCAL_STATE } from './lib/history-checkpoint.ts'
 import { updateOutlooks } from './lib/outlook-history.ts'
+import { verification } from './lib/accuracy.ts'
+import type { AccuracyIndex } from '../src/lib/accuracy.ts'
 
 const { values: args } = parseArgs({ options: { capture: {type:'boolean'}, data: {type:'string', default:'public/data'},
   cache:{type:'string', default:'data/raw/openmeteo'}, state:{type:'string', default:LOCAL_STATE} } })
@@ -38,15 +40,26 @@ if (args.capture) {
 }
 const rows = args.capture ? {} : collect(read(`${args.data}/observations.json`) as ObservationsFile, read(`${args.data}/reports.json`) as ReportFile, now)
 const next = advance(state, rows, fresh, now)
-next.outlooks = updateOutlooks(next.outlooks ?? {}, forecast, resorts, next.records, now)
+const { days, records } = verification(resorts, next.records, now)
+next.outlooks = updateOutlooks(next.outlooks ?? {}, forecast, resorts, records, now)
 if (!args.capture) {
   const dir = `${args.data}/history`
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(`${dir}/accuracy`, { recursive: true })
+  const publish = (name: string, data: unknown) => {
+    writeFileSync(`${dir}/${name}.json.tmp`, JSON.stringify(data) + '\n')
+    renameSync(`${dir}/${name}.json.tmp`, `${dir}/${name}.json`)
+  }
+  const index: AccuracyIndex = { version: 1, generated: new Date(now).toISOString(), days: [] }
+  for (const date of [...days.keys()].sort().reverse()) {
+    const day = days.get(date)!
+    publish(`accuracy/${date}`, day)
+    index.days.push({ date, matched: day.checks.filter(c => c.plots[0].forecast && !c.plots[0].conflict).length })
+  }
+  publish('accuracy/index', index)
   for (const {id} of resorts) {
     if (!/^[a-f0-9]{8}$/.test(id)) throw Error('Invalid catalogue id')
-    const file: SnowHistoryFile = { version:1, resortId:id, records:next.records[id] ?? [], outlooks:next.outlooks[id] ?? [] }
-    writeFileSync(`${dir}/${id}.json.tmp`, JSON.stringify(file) + '\n')
-    renameSync(`${dir}/${id}.json.tmp`, `${dir}/${id}.json`)
+    const file: SnowHistoryFile = { version:1, resortId:id, records:records[id], outlooks:next.outlooks[id] ?? [] }
+    publish(id, file)
   }
 }
 mkdirSync(dirname(args.state), { recursive: true })

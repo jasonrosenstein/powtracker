@@ -8,7 +8,7 @@ const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFi
 function stationDays(rows: SnowHistoryRecord[]) {
   const stations = new Map<string, { site: string; source: string; elevationM: number; days: Map<number, number | null> }>()
   for (const r of rows) {
-    if (r.period !== '24h' || r.kind !== 'station' || !r.start || !finite(r.elevationM) || !finite(r.measuredCm) || r.measuredCm < 0) continue
+    if (r.conflict || r.period !== '24h' || r.kind !== 'station' || !r.start || !finite(r.elevationM) || !finite(r.measuredCm) || r.measuredCm < 0) continue
     const start = Date.parse(r.start)
     if (Date.parse(r.at) - start !== DAY) continue
     const key = JSON.stringify([r.site, r.source, r.elevationM, r.distanceKm])

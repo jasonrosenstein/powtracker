@@ -1,0 +1,35 @@
+.accuracy { max-width: 800px; margin: 16px auto 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
+.accuracy h1 { font-size: clamp(24px, 4vw, 32px); letter-spacing: -.03em; margin-bottom: -8px; }
+.accuracy > p { color: var(--ink-2); }
+.grade-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.grade-filters > div { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; font-size: 12px; font-weight: 650; color: var(--ink-2); min-width: 0; }
+.grade-filters select { width: 100%; min-width: 0; min-height: 44px; border-radius: 10px; padding: 6px; background: var(--surface); color: var(--ink); font-size: 16px; border: 1px solid var(--line-strong); }
+.accuracy .seg button { min-height: 48px; }
+.accuracy .seg button[aria-pressed='true'] { color: var(--accent-ink); }
+.grade-summary { border-radius: 16px; padding: 16px; background: var(--accent-soft); font-variant-numeric: tabular-nums; }
+.grade-summary h2 { font-size: 22px; margin-bottom: 4px; letter-spacing: -.02em; }
+.grade-summary p + p { margin-top: 6px; font-size: 14px; color: var(--ink-2); }
+.accuracy .check { margin: 0; }
+.accuracy .check input { flex: none; }
+.grade-share { background: none; color: var(--accent-ink); display: inline-flex; gap: 6px; align-items: center; font-size: 14px; font-weight: 650; border: 0; min-height: 42px; padding: 0; margin: 2px 0 -8px; }
+.grade-toggle { display: flex; flex-wrap: wrap; gap: 6px; }
+.grade-toggle button { border-radius: 20px; border: 1px solid var(--line-strong); color: var(--ink-2); font-weight: 600; font-size: 13px; padding: 8px 11px; min-height: 40px; background: var(--surface); }
+.grade-toggle button:disabled { cursor: default; color: var(--ink-3); background: none; }
+.grade-toggle button[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+.grade-list { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-1); font-variant-numeric: tabular-nums; }
+.grade-list details + details { border-top: 1px solid var(--line); }
+.grade-list summary { display: grid; gap: 4px; cursor: pointer; color: var(--ink-2); font-size: 13px; padding: 14px 32px 14px 14px; position: relative; }
+.grade-list summary::-webkit-details-marker { display: none; }
+.grade-list summary::after { content: '+'; position: absolute; top: 11px; right: 12px; font-size: 18px; }
+.grade-list details[open] summary::after { content: '−'; }
+.grade-list strong { color: var(--ink); font-size: 15px; }
+.grade-list summary b { color: var(--accent-ink); }
+.grade-source, .grade-method { color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.grade-source { padding: 0 14px 14px; }
+.grade-method summary { cursor: pointer; color: var(--ink); font-weight: 650; padding: 10px 0; }
+.grade-source p, .grade-method p { margin-bottom: 8px; }
+@media (min-width: 680px) {
+  .grade-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .grade-list summary { grid-template-columns: 1fr auto; }
+  .grade-list summary span:last-child { grid-column: 1 / -1; }
+}

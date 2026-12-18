@@ -419,7 +419,15 @@ for (const r of resorts) {
     const reading = hit.s[field]!
     // Keep the precision of measured new snow: rounding 0.3 cm to 0 would log a dry day.
     const value = kind === 'new24' || kind === 'new72' ? reading.value : Math.round(reading.value)
-    obs.push({ k: kind, v: value, at: reading.at, st: hit.s.name, z: Math.round(hit.s.elevation), km: Math.round(hit.d * 10) / 10, src: hit.s.source })
+    const observation = ({ s, d }: (typeof near)[number], sample: Reading, v: number): Observation => ({
+      k: kind, v, at: sample.at, st: s.name, z: Math.round(s.elevation), km: Math.round(d * 10) / 10, src: s.source,
+    })
+    obs.push(observation(hit, reading, value))
+    // Don't discard other elevations or disagreeing plots before the archive can check them.
+    if (kind === 'new24') {
+      const others = near.flatMap(h => h !== hit && h.s.new24Cm ? [observation(h, h.s.new24Cm, h.s.new24Cm.value)] : [])
+      if (others.length) (out.other24 ??= {})[r.id] = others
+    }
   }
   if (obs.length) out.resorts[r.id] = obs
 }

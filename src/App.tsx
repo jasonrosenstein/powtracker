@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Controls, FilterChips, FilterSheet, PeriodBar, type ControlState, type SheetSection } from './components/Controls.tsx'
 import { Detail } from './components/Detail.tsx'
-import { IconClose, IconMap, IconRank, IconSearch, IconStar, Logo } from './components/icons.tsx'
+import { IconAccuracy, IconClose, IconMap, IconRank, IconSearch, IconStar, Logo } from './components/icons.tsx'
 import { ProButton, usePlan } from './components/Plan.tsx'
 import { Rankings } from './components/Rankings.tsx'
 import { applyFilters, loadDataset, METRICS, NO_FILTERS, sortRows, valueOf, type Dataset, type Filters, type Metric, type Row, type SortKey } from './lib/data.ts'
@@ -15,10 +15,12 @@ import { defaultUnits, fmtSnow, type Units } from './lib/units.ts'
 // The map brings a large library with it: load it only when the Map tab is opened.
 const MapView = lazy(() => import('./components/MapView.tsx'))
 
-type Tab = 'rank' | 'map' | 'saved'
+const Accuracy = lazy(() => import('./components/Accuracy.tsx'))
+type Tab = 'rank' | 'map' | 'saved' | 'accuracy'
 const TABS: { id: Tab; label: string; icon: () => React.ReactNode }[] = [
   { id: 'rank', label: 'Rankings', icon: () => <IconRank /> },
   { id: 'map', label: 'Map', icon: () => <IconMap /> },
+  { id: 'accuracy', label: 'Accuracy', icon: () => <IconAccuracy /> },
   { id: 'saved', label: 'Saved', icon: () => <IconStar /> },
 ]
 
@@ -41,7 +43,7 @@ function useOpenResort(): [string | null, (id: string | null) => void] {
   const open = useCallback((next: string | null) => {
     if (next) {
       pushed.current = true
-      location.hash = `r=${next}`
+      location.hash = `r=${next}` + (location.hash.startsWith('#accuracy=') ? '&view=history' : '')
     } else if (pushed.current) {
       history.back()
     } else {
@@ -72,7 +74,15 @@ function OutlookTeaser({ rows, units, onAsk }: { rows: readonly Row[]; units: Un
 export function App() {
   const [data, setData] = useState<Dataset | null>(null)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<Tab>('rank')
+  const [tab, setTab] = useState<Tab>(() => location.hash.startsWith('#accuracy=') ? 'accuracy' : 'rank')
+  const selectTab = (next: Tab) => {
+    if (next === tab) return
+    if (next === 'accuracy' || tab === 'accuracy') {
+      history.replaceState(null, '', location.pathname + location.search + (next === 'accuracy' ? '#accuracy=' : ''))
+    }
+    window.scrollTo(0, 0)
+    setTab(next)
+  }
   const [reportsOnly, setReportsOnly] = useState(false)
   // Independent of forecasts: a missing report snapshot must never block the rest of the site.
   const reports = useAsync(async signal => {
@@ -89,7 +99,7 @@ export function App() {
   const [metric, setMetricRaw] = usePersisted<Metric>('metric', 'w7')
   const [storedLevel, setLevelRaw] = usePersisted<Level>('level', 'mid')
   const [stored, setStored] = usePersisted<Pick<Filters, 'passes' | 'region' | 'minVert'>>('filters', NO_FILTERS)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(() => location.hash.startsWith('#accuracy=') ? new URLSearchParams(location.hash.slice(1)).get('q') ?? '' : '')
   const [sortRaw, setSortRaw] = useState<{ key: SortKey; desc: boolean }>({ key: 'snow', desc: true })
   const [sheet, setSheet] = useState<SheetSection | null>(null)
   const [openId, setOpenId] = useOpenResort()
@@ -184,7 +194,7 @@ export function App() {
           {wide && (
             <nav className="toptabs" role="tablist">
               {TABS.map((t) => (
-                <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+                <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => selectTab(t.id)}>
                   {t.label}{t.id === 'saved' && saved.length > 0 && <span className="count">{saved.length}</span>}
                 </button>
               ))}
@@ -192,12 +202,15 @@ export function App() {
           )}
           <ProButton />
         </header>
-        <PeriodBar metric={metricOk} setMetric={setMetric} />
+        {tab !== 'accuracy' && <PeriodBar metric={metricOk} setMetric={setMetric} />}
       </div>
 
-      {tab !== 'saved' && (wide ? <Controls {...control} /> : <FilterChips {...control} onOpen={setSheet} />)}
+      {tab !== 'accuracy' && tab !== 'saved' && (wide ? <Controls {...control} /> : <FilterChips {...control} onOpen={setSheet} />)}
 
       <main>
+        {tab === 'accuracy' ? <Suspense fallback={<p role="status">Loading accuracy…</p>}>
+          <Accuracy rows={data.rows} query={query} units={units} setUnits={setUnits} onOpen={setOpenId} />
+        </Suspense> : <>
         {sort.key === 'near' && locating.status === 'asking' && <p className="notice">Finding where you are…</p>}
         {sort.key === 'near' && locating.status === 'failed' && (
           <p className="notice">{locating.message} Sorting by distance needs it, so the list is ranked by snowfall for now. <button type="button" className="link-btn" onClick={locate}>Try again</button></p>
@@ -235,6 +248,7 @@ export function App() {
             <MapView rows={filtered} fitKey={filterKey} metric={metricOk} level={level} units={units} dark={dark} generated={data.generated} onOpen={setOpenId} />
           </Suspense>
         )}
+        </>}
       </main>
 
       {tab !== 'map' && (
@@ -263,7 +277,7 @@ export function App() {
       {!wide && (
         <nav className="bottomnav" role="tablist" aria-label="Sections">
           {TABS.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => selectTab(t.id)}>
               {t.icon()}
               <span>{t.label}</span>
             </button>

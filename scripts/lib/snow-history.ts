@@ -65,7 +65,7 @@ export function collect(obs: ObservationsFile, reports: ReportFile, now: number)
   function usable(at: number, checked: number) {
     return at >= now - HISTORY_DAYS * DAY && at <= checked && checked <= now
   }
-  for (const [id, rows] of Object.entries(obs.resorts)) for (const o of rows) {
+  for (const [id, rows] of Object.entries(obs.resorts)) for (const o of [...rows, ...obs.other24?.[id] ?? []]) {
     const hours = o.k === 'new24' ? 24 : o.k === 'new72' ? 72 : null
     const at = instant(o.at), checked = instant(obs.generated)
     if (!hours || !usable(at, checked) || !cm(o.v) || !validNumber(o.z) || !cm(o.km) || !o.src || !o.st) continue

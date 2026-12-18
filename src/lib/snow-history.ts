@@ -19,6 +19,8 @@ export interface SnowHistoryRecord {
   snowDate?: string
   /** Used to resolve corrections without letting an old fallback supersede them. */
   collectedAt: string
+  /** Derived at publication, not persisted: a correction may resolve the disagreement. */
+  conflict?: true
   /** issuedAt is when the prospective projection was recorded, not a provider's model cycle. */
   forecast?: { issuedAt: string; elevationM: number; cm: number }
 }

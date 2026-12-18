@@ -109,6 +109,8 @@ export interface ObservationsFile {
   generated: string
   sources: string[]
   resorts: Record<string, Observation[]>
+  /** Additional nearby 24h plots for verification, not duplicate headlines. */
+  other24?: Record<string, Observation[]>
 }
 
 /** When a mountain opens for the season, as the resort or its pass announced it. */

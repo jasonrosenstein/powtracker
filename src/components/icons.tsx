@@ -9,6 +9,7 @@ function Icon({ children, size = 22, filled = false }: { children: ReactNode; si
   )
 }
 
+export const IconAccuracy = () => <Icon><circle cx="12" cy="12" r="9" /><path d="m8 12 2.8 2.8L16.5 9" /></Icon>
 export const IconRank = () => <Icon><path d="M5 20V10M12 20V4M19 20v-7" /></Icon>
 export const IconMap = () => <Icon><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2ZM9 4v14M15 6v14" /></Icon>
 export const IconStar = ({ filled = false, size = 22 }: { filled?: boolean; size?: number }) => (

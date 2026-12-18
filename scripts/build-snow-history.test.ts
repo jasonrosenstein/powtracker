@@ -32,7 +32,17 @@ it('replays two offline builds from raw issue through next-day measurement witho
     expect(history.records[0]).toMatchObject({start:at(8),at:at(32),measuredCm:17.2,forecast:{issuedAt:at(7.25),elevationM:1500,cm:19.2}})
     expect(history.outlooks).toHaveLength(1)
     expect(JSON.parse(await readFile(join(root,data,`history/${other}.json`),'utf8'))).toEqual({version:1,resortId:other,records:[],outlooks:[]})
-    expect(decode(await readFile(join(root,LOCAL_STATE))).queue).toHaveLength(1)
+    const grades = async (name:string) => JSON.parse(await readFile(join(root,data,`history/accuracy/${name}.json`),'utf8'))
+    expect((await grades('index')).days).toEqual([{date:'2026-12-02',matched:1}])
+    expect((await grades('2026-12-02')).checks[0]).toMatchObject({id, band:1, at:at(32), plots:history.records})
+    const snapshot = JSON.parse(await readFile(join(root,data,'observations.json'),'utf8'))
+    snapshot.other24 = {[id]:[{...snapshot.resorts[id][0],st:'Second plot',v:3}]}
+    await write(data+'/observations.json',snapshot); await build(33.5)
+    expect((await grades('index')).days[0].matched).toBe(0)
+    expect((await grades('2026-12-02')).checks[0].plots.map((p:{conflict:boolean})=>p.conflict)).toEqual([true,true])
+    const checkpoint = decode(await readFile(join(root,LOCAL_STATE)))
+    expect(checkpoint.queue).toHaveLength(1)
+    expect(checkpoint.records[id].every(r => !r.conflict && r.forecast?.cm === 19.2)).toBe(true)
     await expect(build(34,'--capture')).rejects.toThrow(/stale/)
   } finally { await rm(root,{recursive:true,force:true}) }
 })
