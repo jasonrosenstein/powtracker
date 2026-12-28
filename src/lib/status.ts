@@ -4,6 +4,9 @@
 // American resorts, and Intermaps', which runs the interactive maps of many Alpine resorts. For
 // every other mountain the app links to the resort's site.
 import type { Resort } from './types.ts'
+import { category, type DailyBoard } from './daily-runs.ts'
+import { parseOperatorRuns } from './operator-runs.ts'
+import type { Board } from './run-boards.ts'
 
 export type Feed = { provider: 'mtnpowder'; id: number } | { provider: 'intermaps'; slug: string }
 
@@ -162,6 +165,7 @@ export interface ResortSnow {
 }
 
 export interface LiveStatus {
+  namedBoard?: DailyBoard
   name: string
   /** "Open" or "Closed": as the resort states it, or whether any lift is running. */
   operating: string
@@ -231,12 +235,14 @@ export function parseFeed(feed: Record<string, unknown>, today = new Date()): Li
   )
   const trails: LiveTrail[] = areas.flatMap((a) =>
     (a.Trails ?? []).map((t) => {
-      const statusText = text(t.Status) || 'Closed'
+      const statusText = text(t.Status) || 'Not reported'
+      const group = category({ label: statusText, note: text(t.TrailInfo) || (t.IsTrailWork ? 'Trail work' : '') })
+      const state: OpenState = group === 'partial' || group === 'noted' ? 'unknown' : group
       return {
         name: text(t.Name),
         number: '',
         area: text(a.Name),
-        state: openState(statusText),
+        state,
         statusText,
         rating: RATINGS[text(t.TrailIcon)] ?? text(t.Difficulty),
         groomed: text(t.Grooming).toLowerCase() === 'yes',
@@ -327,12 +333,24 @@ export function parseIntermaps(feed: { lifts?: IntermapsItem[]; slopes?: Interma
   }
 }
 
-export async function fetchLiveStatus(feed: Feed, signal?: AbortSignal): Promise<LiveStatus> {
-  const url = feed.provider === 'mtnpowder' ? `https://www.mtnpowder.com/feed?resortId=${feed.id}` : `https://winter.intermaps.com/${feed.slug}/data?lang=en`
-  const res = await fetch(url, { signal, cache: 'no-cache' })
+export const feedUrl = (feed: Feed) => feed.provider === 'mtnpowder' ? `https://www.mtnpowder.com/feed?resortId=${feed.id}` : `https://winter.intermaps.com/${feed.slug}/data?lang=en`
+
+export async function fetchLiveStatus(feed: Feed, signal?: AbortSignal, board?: Board): Promise<LiveStatus> {
+  const res = await fetch(feedUrl(feed), { signal, cache: 'no-cache' })
   if (!res.ok) throw new Error(`the resort's status feed returned HTTP ${res.status}`)
   const body = (await res.json()) as Record<string, unknown>
-  return feed.provider === 'mtnpowder' ? parseFeed(body) : parseIntermaps(body, feed.slug)
+  if (feed.provider === 'intermaps') return parseIntermaps(body, feed.slug)
+  const status = parseFeed(body)
+  if (board && !board.domain && board.identity === feed.id) {
+    if (body.Name !== board.name) throw Error('Unexpected resort name')
+    const checked = new Date().toISOString()
+    try {
+      status.namedBoard = { ...parseOperatorRuns(board, body), checked }
+    } catch {
+      status.namedBoard = { stamp: null, runs: null, checked }
+    }
+  }
+  return status
 }
 
 export interface Tally {

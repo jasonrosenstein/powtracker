@@ -74,10 +74,10 @@ function OutlookTeaser({ rows, units, onAsk }: { rows: readonly Row[]; units: Un
 export function App() {
   const [data, setData] = useState<Dataset | null>(null)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<Tab>(() => location.hash.startsWith('#accuracy=') ? 'accuracy' : 'rank')
+  const [tab, setTab] = useState<Tab>(() => location.hash.startsWith('#accuracy=') ? 'accuracy' : location.hash.startsWith('#map=') ? 'map' : 'rank')
   const selectTab = (next: Tab) => {
     if (next === tab) return
-    if (next === 'accuracy' || tab === 'accuracy') {
+    if (next === 'accuracy' || tab === 'accuracy' || location.hash.startsWith('#map=')) {
       history.replaceState(null, '', location.pathname + location.search + (next === 'accuracy' ? '#accuracy=' : ''))
     }
     window.scrollTo(0, 0)
@@ -99,7 +99,7 @@ export function App() {
   const [metric, setMetricRaw] = usePersisted<Metric>('metric', 'w7')
   const [storedLevel, setLevelRaw] = usePersisted<Level>('level', 'mid')
   const [stored, setStored] = usePersisted<Pick<Filters, 'passes' | 'region' | 'minVert'>>('filters', NO_FILTERS)
-  const [query, setQuery] = useState(() => location.hash.startsWith('#accuracy=') ? new URLSearchParams(location.hash.slice(1)).get('q') ?? '' : '')
+  const [query, setQuery] = useState(() => /^#(accuracy|map)=/.test(location.hash) ? new URLSearchParams(location.hash.slice(1)).get('q') ?? '' : '')
   const [sortRaw, setSortRaw] = useState<{ key: SortKey; desc: boolean }>({ key: 'snow', desc: true })
   const [sheet, setSheet] = useState<SheetSection | null>(null)
   const [openId, setOpenId] = useOpenResort()

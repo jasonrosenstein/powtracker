@@ -16,6 +16,8 @@ import { DifficultyMark, IconLock, SkyIcon } from './icons.tsx'
 import { usePlan } from './Plan.tsx'
 import { BEAR_VALLEY_ID, STATUS_POLL_MS } from '../lib/operator-board.ts'
 import { BearValleyBoard } from './OperatorBoard.tsx'
+import { boardByResort } from '../lib/run-boards.ts'
+import { DailyRuns } from './DailyRuns.tsx'
 
 const TrailMap = lazy(() => import('./TrailMap.tsx'))
 
@@ -47,6 +49,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
   const { plan, ask } = usePlan()
   const classes = difficultyClasses(r)
   const feed = liveFeedFor(r)
+  const runBoard = boardByResort.get(r.id)
   const feedKey = feed ? (feed.provider === 'mtnpowder' ? `m${feed.id}` : `i${feed.slug}`) : ''
   const [openOnly, setOpenOnly] = useState(false)
 
@@ -60,12 +63,12 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
     [r.id],
   )
   const board = r.id === BEAR_VALLEY_ID
-  const live = useAsync(async signal => feed ? { status: await fetchLiveStatus(feed, signal), checked: new Date() } : null, [feedKey], feed ? STATUS_POLL_MS : undefined)
+  const live = useAsync(async signal => feed ? { key: feedKey, status: await fetchLiveStatus(feed, signal, runBoard), checked: new Date() } : null, [feedKey], feed ? STATUS_POLL_MS : undefined)
   const weather = useAsync((signal) => fetchMountainWeather(r, signal), [r.id])
   const danger = useAsync((signal) => (hasAvalancheService(r) ? fetchAvalancheDanger(r, signal) : Promise.resolve(null)), [r.id])
 
   const map = trails.status === 'ready' ? trails.data : null
-  const fetched = live.status === 'ready' ? live.data : null
+  const fetched = live.status === 'ready' && live.data?.key === feedKey ? live.data : null
   const status = fetched?.status ?? null
   const opening = openingLine(row.op)
 
@@ -139,7 +142,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
           </header>
           <div className="live-tiles">
             <div><strong className="num">{lifts.open}<small> of {lifts.total}</small></strong><span>lifts open</span></div>
-            <div><strong className="num">{trailTally.open}<small> of {trailTally.total}</small></strong><span>trails open</span></div>
+            {!runBoard && <div><strong className="num">{trailTally.open}<small> of {trailTally.total}</small></strong><span>trails open</span></div>}
             {groomed > 0 && <div><strong className="num">{groomed}</strong><span>groomed</span></div>}
           </div>
           {opening && status.operating !== 'Open' && <p className="notice"><b>{opening.text}</b> {opening.detail} <a href={opening.source} target="_blank" rel="noreferrer">Source</a></p>}
@@ -160,6 +163,8 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
         </section>
       )}
 
+      {runBoard && <DailyRuns key={r.id} board={runBoard} live={status?.namedBoard} />}
+
       {/* Trail map --------------------------------------------------------------------------- */}
       <section className="chart-card trail-card">
         <header>
@@ -175,7 +180,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
         {map && (
           <>
             <Suspense fallback={<div className="trailmap"><div className="map-loading">Loading the trail map…</div></div>}>
-              <TrailMap trails={map} resort={r} weather={weather} windHours={plan === 'free' ? 1 : 36} classes={classes} runState={mapLive ? runState : undefined} liftState={mapLive ? liftState : undefined} runNote={runNote} liftNote={liftNote} units={units} dark={dark} />
+              <TrailMap trails={map} resort={r} weather={weather} windHours={plan === 'free' ? 1 : 36} classes={classes} runState={mapLive && !runBoard ? runState : undefined} liftState={mapLive ? liftState : undefined} runNote={runBoard ? undefined : runNote} liftNote={liftNote} units={units} dark={dark} />
             </Suspense>
             {totalKm > 0 && (
               <div className="mix" role="img" aria-label={`Runs by difficulty: ${byClass.map((c) => `${c.cls.label} ${Math.round((c.km / totalKm) * 100)} percent`).join(', ')}`}>
@@ -261,7 +266,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
       )}
 
       {/* Trails ------------------------------------------------------------------------------ */}
-      {status && trailTally && status.trails.length > 0 ? (
+      {!runBoard && status && trailTally && status.trails.length > 0 ? (
         <section className="chart-card">
           <header>
             <h3>Trails</h3>

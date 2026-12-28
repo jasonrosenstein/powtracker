@@ -4,6 +4,9 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { addProtocol, Map as MlMap, NavigationControl, Popup, setWorkerUrl, type AddProtocolAction, type GeoJSONSource, type MapLayerMouseEvent, type RasterTileSource } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { boardByResort, runBoards } from '../lib/run-boards.ts'
+import { RunReport, useDailyRuns } from './DailyRuns.tsx'
 import { LEVEL_INDEX, METRICS, valueOf, type Metric, type Row } from '../lib/data.ts'
 import { LEVEL_LABELS, type Level } from '../lib/models.ts'
 import { snowClass, snowColor, snowRadius, snowScale } from '../lib/scale.ts'
@@ -69,6 +72,13 @@ export interface MapViewProps {
 export default function MapView(p: MapViewProps) {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
+  const daily = useDailyRuns()
+  const visibleBoards = useMemo(() => {
+    const ids = new Set(p.rows.map(row => row.r.id))
+    return runBoards.filter(board => board.ids.some(id => ids.has(id))).sort((left, right) => left.name.localeCompare(right.name))
+  }, [p.rows])
+  const [popup, setPopup] = useState<{ id: string; node: HTMLElement } | null>(null)
+  const popupBoard = popup && boardByResort.get(popup.id)
   const [ready, setReady] = useState(false)
   const [bubbles, setBubbles] = useState<'total' | 'daily'>('total')
   const [overlay, setOverlay] = useState<OverlayId>('none')
@@ -168,8 +178,11 @@ export default function MapView(p: MapViewProps) {
         add('pop-name', props.n)
         add('muted', props.where)
         add('pop-value', props.label)
+        const report = add('pop-runs', '')
         add('pop-btn', 'Open forecast', 'button').addEventListener('click', () => onOpen.current(props.id))
-        new Popup({ offset: 12, maxWidth: '260px' }).setLngLat(f.geometry.coordinates as [number, number]).setDOMContent(node).addTo(map)
+        const marker = new Popup({ offset: 12, maxWidth: '290px' }).setLngLat(f.geometry.coordinates as [number, number]).setDOMContent(node).addTo(map)
+        setPopup({ id: props.id, node: report })
+        marker.on('close', () => setPopup(previous => previous?.node === report ? null : previous))
       })
       map.on('mouseenter', 'resort-hit', () => (map.getCanvas().style.cursor = 'pointer'))
       map.on('mouseleave', 'resort-hit', () => (map.getCanvas().style.cursor = ''))
@@ -178,6 +191,7 @@ export default function MapView(p: MapViewProps) {
 
     return () => {
       setReady(false)
+      setPopup(null)
       mapRef.current = null
       map.remove()
     }
@@ -194,6 +208,8 @@ export default function MapView(p: MapViewProps) {
     const dayIndex = (d0: string) => Math.max(0, Math.min(13, Math.round((dateMs - Date.parse(`${d0}T00:00:00Z`)) / DAY_MS)))
     const features = p.rows.map((row) => {
       const cm = bubbles === 'daily' ? (row.f ? row.f.d[li][dayIndex(row.f.d0)] : null) : valueOf(row, p.metric, p.level)
+      const snow = snowClass(cm, scale) >= 0 ? `${fmtSnowNum(cm, p.units)} ${snowUnit(p.units)}` : ''
+      const runs = daily.labels.get(row.r.id)
       return {
         type: 'Feature' as const,
         geometry: { type: 'Point' as const, coordinates: [row.r.lo, row.r.la] },
@@ -204,13 +220,13 @@ export default function MapView(p: MapViewProps) {
           v: cm ?? -1,
           c: snowColor(cm, scale),
           r: snowRadius(cm, scale),
-          t: snowClass(cm, scale) >= 0 ? `${row.r.n}\n${fmtSnowNum(cm, p.units)} ${snowUnit(p.units)}` : row.r.n,
+          t: [row.r.n, snow, runs && `Today: ${runs}`].filter(Boolean).join('\n'),
           label: `${fmtSnow(cm, p.units)} · ${what.toLowerCase()}`,
         },
       }
     })
     ;(map.getSource('resorts') as GeoJSONSource).setData({ type: 'FeatureCollection', features })
-  }, [ready, p.rows, p.metric, p.level, p.units, p.dark, bubbles, dateMs, what])
+  }, [ready, p.rows, p.metric, p.level, p.units, p.dark, bubbles, dateMs, what, daily.labels])
 
   // Frame the mountains whenever the filters change.
   useEffect(() => {
@@ -336,6 +352,16 @@ export default function MapView(p: MapViewProps) {
     <>
       <div className={hasTimeline ? 'map-shell has-timeline' : 'map-shell'}>
         <div className="map" ref={el} />
+        {popup && createPortal(popupBoard ? <RunReport compact board={popupBoard} data={daily} />
+          : <span className="muted">Today's run count unavailable</span>, popup.node)}
+        {visibleBoards.length > 0 && <details className="map-panel map-reports">
+          <summary>Run reports · Today</summary>
+          <p className="muted">Named runs marked open, by resort local date. Partial openings and holds are separate.</p>
+          {visibleBoards.map(board => <details key={board.ids[0]}>
+            <summary>{board.name} · {daily.labels.get(board.ids[0]) ?? (daily.loading ? 'Checking…' : 'Count unknown')}</summary>
+            <RunReport board={board} data={daily} />
+          </details>)}
+        </details>}
         {!ready && <div className="map-loading">Loading the map…</div>}
 
         <div className="map-panel layers">
@@ -395,7 +421,7 @@ export default function MapView(p: MapViewProps) {
         )}
       </div>
       <p className="map-foot">
-        Tap a mountain for its forecast. Circles follow the filters above. Basemap: OpenFreeMap, OpenMapTiles, OpenStreetMap contributors.
+        Tap a mountain for its forecast and run report. Counts show named runs marked open on today’s local board, not forecast dates. Missing counts are unknown. Basemap: OpenFreeMap, OpenMapTiles, OpenStreetMap contributors.
       </p>
     </>
   )

@@ -418,6 +418,14 @@ table.data thead th { color: var(--ink-3); font-weight: 600; }
 .map-panel.layers { top: 10px; left: 10px; right: 58px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: end; }
 .map-panel .control { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .map-panel select { width: 100%; }
+.map-panel.map-reports { left: 10px; top: 100px; max-width: min(400px, calc(100% - 20px)); max-height: calc(100% - 112px); overflow: auto; overscroll-behavior: contain; }
+.map-reports[open] { width: 400px; z-index: 4; }
+.map-reports summary { font-weight: 650; cursor: pointer; }
+.map-reports > p { margin: 8px 0; }
+.map-reports details { border-top: 1px solid var(--line); }
+.map-reports details summary { padding: 12px 0; }
+.map-reports .run-report { margin: 0 0 12px; }
+.maplibregl-map .maplibregl-popup { z-index: 3; }
 .map-panel.legend-box { left: 10px; bottom: 10px; max-width: calc(100% - 20px); }
 .map-shell.has-timeline .legend-box { bottom: 72px; }
 .legend-box summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
@@ -443,6 +451,14 @@ table.data thead th { color: var(--ink-3); font-weight: 600; }
 .maplibregl-map .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--surface); }
 .maplibregl-map .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--surface); }
 .pop-name { font-weight: 700; font-size: 15.5px; padding-right: 18px; }
+.pop-runs { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 6px; }
+.run-report { display: grid; gap: 8px; font-size: 14px; margin-top: 10px; overflow-wrap: anywhere; }
+.pop-runs .run-report { font-size: 13px; gap: 4px; margin: 0; }
+.run-report .muted { font-size: 12px; line-height: 1.5; }
+.run-report input { display: block; width: 100%; padding: 9px; margin-top: 4px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 9px; font-size: 16px; }
+.run-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.run-filters button { border: 1px solid var(--line-strong); border-radius: 10px; padding: 9px; background: var(--surface); color: var(--ink); }
+.run-filters [aria-pressed=true] { background: var(--accent-fill); color: var(--on-accent); }
 .pop-value { font-size: 21px; font-weight: 750; margin: 2px 0; letter-spacing: -0.02em; }
 .pop-btn { margin-top: 8px; width: 100%; border: 0; background: var(--accent-fill); color: var(--on-accent); border-radius: 10px; padding: 9px 10px; font-weight: 700; }
 .maplibregl-map .maplibregl-popup-close-button { font-size: 20px; padding: 2px 8px; color: var(--ink-2); }

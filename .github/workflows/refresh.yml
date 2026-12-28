@@ -106,6 +106,10 @@ jobs:
           # update their observation or collection timestamps just because a job ran.
           curl -fsSL --max-time 15 -o "$RUNNER_TEMP/last-reports.json" "$LIVE/reports.json" || true
           node scripts/ingest-reports.ts "$RUNNER_TEMP/last-reports.json"
+      - name: Collect named runs from public operator boards
+        continue-on-error: true
+        timeout-minutes: 3
+        run: npm run data:runs
       # npm's prebuild step appends the new reports to the restored ledger and writes each
       # mountain's history. A history failure blocks publication, not just the individual source.
       # The repository variable PAY_URL, once set to the payment service's address, turns the

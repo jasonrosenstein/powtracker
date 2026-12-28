@@ -179,6 +179,12 @@ custom domain in the repository's Pages settings. On Open-Meteo's free tier (10,
 only) one refresh costs about 2.1 calls per mountain: about 3,600 for the 1,750 tracked. Set `OPEN_METEO_API_KEY` to use a paid plan: it lifts the limits,
 allows commercial use, and makes tracking every ski area in OpenSkiMap (about 4,400) affordable.
 
+## Daily run reports
+
+The Map tab shows dated named-run counts for participating Eastern US ski areas. Open **Run reports · Today** to search by name or area and see the operator's wording. The count includes entries marked Open with notes, identified separately. Partial and restricted openings are not counted as open. Missing or stale reports are unknown, not closures.
+
+`npm run data:runs` builds `public/data/daily-runs.json` independently of snowfall history. The existing Pages publish workflow attempts it before building. It does not block a weather release on an operator outage. The map snapshot expires at each board's local midnight; mountain details can show a newer dated report where a matching browser feed is available.
+
 ## Known limits
 
 - Elevations are only as good as the OpenStreetMap mapping. Linked areas often appear both
