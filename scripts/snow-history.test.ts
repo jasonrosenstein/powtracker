@@ -4,13 +4,29 @@ import type { OpenMeteoLocation } from '../src/lib/forecast.ts'
 import type { ObservationsFile, Resort } from '../src/lib/types.ts'
 import type { ReportFile } from '../src/lib/reports.ts'
 import type { SnowHistoryRecord } from '../src/lib/snow-history.ts'
-import { advance, collect, emptyState, matchForecast, project, type ForecastRun } from './lib/snow-history.ts'
+import { advance, archiveReports, collect, emptyState, matchForecast, project, type ForecastRun } from './lib/snow-history.ts'
 import { assertPublishable, cataloguePointer, decode, encode, pointer } from './lib/history-checkpoint.ts'
 
 const H = 3600e3, D = 24 * H, zero = Date.parse('2026-12-01T00:00:00Z')
 const at = (hours: number) => new Date(zero + hours * H).toISOString()
 const mountain = {id: 'aa000000', b:1000, t:2000} as Resort
 const id = mountain.id
+it('preserves complete dated operator facts through corrections and forecast captures without summing',()=>{
+  const report:ReportFile['resorts'][string][number]={kind:'operator',checked:at(2),url:'https://example.org',source:'Resort',readings:[
+    {place:'Base',at:at(1),values:{depth:{metric:11}}},
+    {place:'Mid',at:at(1),values:{day:{metric:3},threeDays:{metric:7},week:{metric:12}}},
+    {place:'Top',at:null,values:{depth:{metric:10}}},
+  ]}
+  const first=archiveReports({},{[id]:[report]},zero+D)
+  const correction={...report,checked:at(4),readings:[{place:'Base',at:at(1),values:{depth:{metric:12}}}]}
+  const archive=archiveReports(first,{[id]:[correction,report]},zero+D)
+  expect(archive[id]).toHaveLength(2)
+  expect(archive[id][0].readings[0].values.depth?.metric).toBe(12)
+  expect(archive[id][1].readings[0].values.week?.metric).toBe(12)
+  const captured=advance({...emptyState(),operatorReports:archive},{},undefined,zero+D)
+  expect(decode(encode(captured)).operatorReports).toEqual(archive)
+  expect(archiveReports(archive,{},zero+366*D)).toEqual({})
+})
 const obs: ObservationsFile = { generated:at(48.5), sources:[], resorts: { [id]: [
   {k:'depth', v:41, at:at(48), st:'Plot', z:1490, km:2.2, src:'SLF observer'},
   {k:'change24', v:12, at:at(48), st:'Plot', z:1490, km:2.2, src:'SLF observer'},

@@ -1,0 +1,40 @@
+import { currentReport, instant, type DailyBoard } from '../../src/lib/daily-runs.ts'
+import { boardByResort } from '../../src/lib/run-boards.ts'
+import type { PublishedReport, ReportFile } from '../../src/lib/reports.ts'
+import type { SnowHistoryRecord } from '../../src/lib/snow-history.ts'
+import type { Resort } from '../../src/lib/types.ts'
+import { operatorFeeds } from './operator-feeds.ts'
+
+export function operatorCoverage(catalogue: Pick<Resort,'id'>[], reports: ReportFile,
+  records: Record<string,SnowHistoryRecord[]>, archive: Record<string,PublishedReport[]>,
+  boards: Map<string,DailyBoard>, now: number) {
+  const configured = new Set(operatorFeeds(async()=>{throw Error('Offline inventory')}).flatMap(feed=>feed.ids))
+  const counts = { current:0, older:0, conflict:0, failed:0, empty:0, unsupported:0, unchecked:0 }
+  const resorts = Object.fromEntries(catalogue.map(({id})=>{
+    if (!/^[a-f0-9]{8}$/.test(id) || !Array.isArray(records[id])) throw Error('Incomplete mountain history')
+    const operators = (reports.resorts[id] ?? []).filter(report=>report.kind==='operator')
+    const readings = operators.flatMap(report=>report.readings.map(reading=>({reading,checked:instant(report.checked)})))
+    const recent = readings.filter(({reading,checked})=>{
+      const at = instant(reading.at)
+      return now-at<86400e3 && at<=checked && checked<=now
+    })
+    const status = reports.failed?.[id] ? 'failed' : !configured.has(id) ? 'unsupported'
+      : recent.some(item=>item.reading.conflict) ? 'conflict' : recent.length ? 'current'
+      : readings.length ? 'older' : reports.checked?.[id] ? 'empty' : 'unchecked'
+    counts[status]++
+    const board = boardByResort.get(id)
+    const snapshot = board && boards.get(board.ids[0])
+    const trails = board && currentReport(board,snapshot,now,'runs')
+    const lifts = board && currentReport(board,snapshot,now,'lifts')
+    const history = records[id]
+    const last = history[0]
+    return [id,{
+      status, checked:reports.checked?.[id] ?? null,
+      measurements:history.length, operatorReports:archive[id]?.length ?? 0,
+      last:last ? {at:last.at,kind:last.kind,period:last.period,measuredCm:last.measuredCm} : null,
+      board:board?.ids[0] ?? null, runs:trails?.runs.length ?? null, lifts:lifts?.runs.length ?? null,
+    }] as const
+  }))
+  if (!catalogue.length || Object.keys(resorts).length!==catalogue.length) throw Error('Empty or duplicate mountain catalogue')
+  return {version:1,generated:new Date(now).toISOString(),counts,resorts}
+}

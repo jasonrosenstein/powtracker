@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useAsync } from '../lib/hooks.ts'
 import { fetchData } from '../lib/origin.ts'
-import type { SnowHistoryRecord } from '../lib/snow-history.ts'
+import type { SnowHistoryFile, SnowHistoryRecord } from '../lib/snow-history.ts'
 import { fmtElev, type Units } from '../lib/units.ts'
 import { forecastError, historyAmount as amount, historyStamp as stamp } from '../lib/history-display.ts'
-import type { SnowOutlook } from '../lib/outlook-history.ts'
+import { ReportFacts } from './ResortReport.tsx'
+import { reportAmount } from '../lib/reports.ts'
 import { PastOutlooks } from './PastOutlooks.tsx'
 
 const PERIOD: Record<SnowHistoryRecord['period'], string> = {
@@ -35,19 +36,33 @@ export function SnowHistory({ resortId, units, initialWindow, initialLevel }: { 
   const [attempt, setAttempt] = useState(0)
   const [matchedOnly, setMatchedOnly] = useState(false)
   const [limit, setLimit] = useState(10)
+  const [reportLimit,setReportLimit] = useState(7)
   const state = useAsync(async signal => {
     const response = await fetchData(`history/${encodeURIComponent(resortId)}.json`, { signal })
     if (!response.ok) throw Error('Could not load history')
     const file = await response.json()
     if (file?.version !== 1 || file.resortId !== resortId || !Array.isArray(file.records) || !Array.isArray(file.outlooks)) throw Error('Unexpected history file')
-    return file as { records: SnowHistoryRecord[]; outlooks: SnowOutlook[] }
+    return file as SnowHistoryFile
   }, [resortId, attempt])
   const records = state.status === 'ready' ? state.data.records : []
+  const reports = state.status === 'ready' ? state.data.operatorReports ?? [] : []
   const matched = records.filter(r => r.forecast != null && !r.conflict)
   const meanError = matched.length ? matched.reduce((sum, r) => sum + Math.abs(r.forecast!.cm - r.measuredCm), 0) / matched.length : null
   const rows = matchedOnly ? matched : records
   return <>
-    {state.status === 'ready' && <PastOutlooks runs={state.data.outlooks} units={units} initialWindow={initialWindow} initialLevel={initialLevel} />}
+    {reports.length>0 && <section className="chart-card recent" aria-label="Resort report history">
+      <header><h3>Resort report history</h3><p>At the time of each report. Snowfall periods can overlap. Missing dates are unknown.</p></header>
+      {reports.slice(0,reportLimit).map(report=>{
+        const reading=report.readings[0]
+        const when=new Date(reading.at!).toLocaleString(undefined,{timeZone:reading.zone,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
+        return <details className="data" key={`${report.source}-${reading.at}-${reading.place}-${reading.level}`}>
+          <summary>{when} · {reading.place}{reading.values.day && ` · 24h ${reportAmount('day',reading,units)}`}{reading.values.depth && ` · Depth ${reportAmount('depth',reading,units)}`}</summary>
+          <ReportFacts report={report} reading={reading} units={units}/>
+        </details>
+      })}
+      {reports.length>reportLimit && <button type="button" className="link-btn" onClick={()=>setReportLimit(value=>value+14)}>Older resort reports ({reports.length-reportLimit})</button>}
+    </section>}
+    {state.status === 'ready' && <PastOutlooks runs={state.data.outlooks ?? []} units={units} initialWindow={initialWindow} initialLevel={initialLevel} />}
     <section className="chart-card snow-history" aria-label="Snowfall history and forecast accuracy">
     <header><h3>Measured snowfall history</h3><p>Measured new snow over the past year, newest report first. Snow depth and changes in snow depth are not snowfall.</p></header>
     {state.status === 'loading' ? <p role="status">Loading snowfall history…</p> : state.status === 'error' ?

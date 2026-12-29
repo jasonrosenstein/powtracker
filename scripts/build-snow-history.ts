@@ -4,9 +4,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { ForecastFile, ObservationsFile, ResortsFile } from '../src/lib/types.ts'
-import type { ReportFile } from '../src/lib/reports.ts'
+import type { PublishedReport, ReportFile } from '../src/lib/reports.ts'
+import backfill from '../data/operator-backfill.json' with { type: 'json' }
 import type { SnowHistoryFile } from '../src/lib/snow-history.ts'
-import { advance, collect, emptyState, project, type ForecastRun } from './lib/snow-history.ts'
+import { advance, archiveReports, collect, emptyState, project, type ForecastRun } from './lib/snow-history.ts'
+import { operatorCoverage } from './lib/operator-coverage.ts'
+import { readSnapshot } from '../src/lib/daily-runs.ts'
 import { encode, decode, LOCAL_STATE } from './lib/history-checkpoint.ts'
 import { updateOutlooks } from './lib/outlook-history.ts'
 import { verification } from './lib/accuracy.ts'
@@ -38,11 +41,17 @@ if (args.capture) {
     if (!Object.keys(fresh.resorts).length) throw Error('Fresh forecast contains no prospective projections')
   }
 }
-const rows = args.capture ? {} : collect(read(`${args.data}/observations.json`) as ObservationsFile, read(`${args.data}/reports.json`) as ReportFile, now)
+const reports: ReportFile | null = args.capture ? null : read(`${args.data}/reports.json`)
+const currentReports = reports ? {...reports,resorts:structuredClone(reports.resorts)} : null
+if (reports) for (const [id,items] of Object.entries(backfill as Record<string,PublishedReport[]>)) {
+  if (resorts.some(resort=>resort.id===id)) (reports.resorts[id] ??= []).push(...items)
+}
+const rows = reports ? collect(read(`${args.data}/observations.json`) as ObservationsFile, reports, now) : {}
 const next = advance(state, rows, fresh, now)
+if (reports) next.operatorReports=archiveReports(state.operatorReports ?? {},reports.resorts,now)
 const { days, records } = verification(resorts, next.records, now)
 next.outlooks = updateOutlooks(next.outlooks ?? {}, forecast, resorts, records, now)
-if (!args.capture) {
+if (currentReports) {
   const dir = `${args.data}/history`
   mkdirSync(`${dir}/accuracy`, { recursive: true })
   const publish = (name: string, data: unknown) => {
@@ -56,11 +65,16 @@ if (!args.capture) {
     index.days.push({ date, matched: day.checks.filter(c => c.plots[0].forecast && !c.plots[0].conflict).length })
   }
   publish('accuracy/index', index)
+  const boardPath = `${args.data}/daily-runs.json`
+  const boards = readSnapshot(existsSync(boardPath) ? read(boardPath) : null)
+  const coverage = operatorCoverage(resorts,currentReports,records,next.operatorReports ?? {},boards,now)
   for (const {id} of resorts) {
     if (!/^[a-f0-9]{8}$/.test(id)) throw Error('Invalid catalogue id')
-    const file: SnowHistoryFile = { version:1, resortId:id, records:records[id], outlooks:next.outlooks[id] ?? [] }
+    const file: SnowHistoryFile = { version:1, resortId:id, records:records[id], outlooks:next.outlooks[id] ?? [], operatorReports:next.operatorReports?.[id] }
     publish(id, file)
   }
+  publish('coverage',coverage)
+  console.log(`Coverage: ${Object.keys(coverage.resorts).length} mountain IDs; ${JSON.stringify(coverage.counts)}`)
 }
 mkdirSync(dirname(args.state), { recursive: true })
 writeFileSync(args.state + '.tmp', encode(next)); renameSync(args.state + '.tmp', args.state)

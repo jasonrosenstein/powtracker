@@ -4,10 +4,12 @@ import { type Level } from './models.ts'
 import { fetchData } from './origin.ts'
 import { regionOf, type Region } from './regions.ts'
 import { modelSpread } from './snow.ts'
+import type { PublishedReport, Reading } from './reports.ts'
 import type { ForecastFile, Observation, ObservationsFile, Opening, OpeningsFile, PassDef, Resort, ResortForecast, ResortsFile } from './types.ts'
 
 export interface Row {
   r: Resort
+  reports?: PublishedReport[]
   /** Undefined when the latest snapshot has no forecast for this resort. */
   f: ResortForecast | undefined
   /** Readings from snow stations near the resort; undefined where no source covers it. */
@@ -91,7 +93,7 @@ export function measuredFall(row: Row, metric: Metric, nowMs = Date.now()): Obse
   // New snow measured on a board or gauge beats a change in depth, which settling shrinks.
   const kinds = metric === 'p24' ? (['new24', 'change24'] as const) : (['new72', 'change72'] as const)
   for (const k of kinds) {
-    const o = row.o.find((x) => x.k === k && nowMs - Date.parse(x.at) <= FRESH_MS)
+    const o = row.o.find((x) => x.k === k && Date.parse(x.at) <= nowMs && nowMs - Date.parse(x.at) <= FRESH_MS)
     if (o) return o
   }
   return null
@@ -102,12 +104,42 @@ export function measuredDepth(row: Row): Observation | null {
   return row.o?.find((x) => x.k === 'depth') ?? null
 }
 
-/**
- * The figure a mountain is ranked by. A forecast comes from the models; snow that has already
- * fallen comes from a station where one measured it, and from the models' estimate elsewhere.
- */
+export function operatorReading(row: Row, metric: Metric | 'depth', level: Level, now = Date.now()) {
+  if (!row.reports || !['p24','p72','depth'].includes(metric)) return null
+  const key = metric === 'p24' ? 'day' : metric === 'p72' ? 'threeDays' : 'depth'
+  const choices: {cm:number; reading:Reading; at:number; specific:boolean}[] = []
+  for (const report of row.reports) {
+    if (report.kind!=='operator') continue
+    const checked = Date.parse(report.checked)
+    for (const reading of report.readings) {
+      const amount = reading.values[key]
+      if (!amount || !reading.at || !/T.*(?:Z|[+-]\d\d:?\d\d)$/.test(reading.at) || reading.conflict) continue
+      const at = Date.parse(reading.at)
+      if (!(now-24*3600e3 < at && at<=checked && checked<=now)) continue
+      const cm = amount.metric ?? (amount.inches ?? NaN)*2.54
+      if (!Number.isFinite(cm) || cm<0) continue
+      const site = reading.level ?? (/^(summit|top)$/i.test(reading.place) ? 'top' : /^base$/i.test(reading.place) ? 'base' : /^mid(-mountain)?$/i.test(reading.place) ? 'mid' : null)
+      if (site ? site!==level : report.readings.length>1 && !/^Resort(-wide| report)$/i.test(reading.place)) continue
+      choices.push({cm,reading,at,specific:!!site})
+    }
+  }
+  choices.sort((left,right)=>right.at-left.at || Number(right.specific)-Number(left.specific))
+  const best = choices[0]
+  return best && !choices.some(other=>other.at===best.at && other.specific===best.specific && other.cm!==best.cm) ? best : null
+}
+
+export function pastSource(row: Row, metric: Metric, level: Level, now = Date.now()) {
+  const operator = operatorReading(row,metric,level,now)
+  if (operator) return `Resort report · ${operator.reading.place}`
+  const station = measuredFall(row,metric,now)
+  return station?.k.startsWith('new') ? `Measured at ${station.st}` : null
+}
+
 export function valueOf(row: Row, metric: Metric, level: Level, nowMs = Date.now()): number | null {
-  return measuredFall(row, metric, nowMs)?.v ?? snowOf(row.f, metric, level)
+  const operator = operatorReading(row,metric,level,nowMs)
+  if (operator) return operator.cm
+  const station = measuredFall(row,metric,nowMs)
+  return station?.k.startsWith('new') ? station.v : snowOf(row.f,metric,level)
 }
 
 export interface Spread {
@@ -211,7 +243,7 @@ export function sortRows(rows: readonly Row[], key: SortKey, desc: boolean, metr
       case 'snow':
         return valueOf(row, metric, level)
       case 'depth':
-        return measuredDepth(row)?.v ?? null
+        return operatorReading(row,'depth',level)?.cm ?? measuredDepth(row)?.v ?? null
       case 'near':
         return here ? distanceKm(here, row.r.la, row.r.lo) : null
       case 'vert':

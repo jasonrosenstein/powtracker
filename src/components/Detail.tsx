@@ -227,7 +227,7 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
 
           <section className="chart-card recent" aria-label="Nearby stations and model estimates">
             <header>
-              <h3>On the ground now</h3>
+              <h3>Nearby stations &amp; model estimates</h3>
               <p>{obs && obs.length > 0 ? 'Measured at snow stations near the mountain.' : 'No snow station reports within 10 km at this mountain\'s height, so these are the weather models\' estimates.'}</p>
             </header>
             {obs && obs.length > 0 && (

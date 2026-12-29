@@ -2,7 +2,8 @@
 // phone never lays out two thousand of them at once.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Spark } from '../charts/charts.tsx'
-import { CONFIDENCE_LABEL, confidenceOf, distanceKm, LEVEL_INDEX, measuredDepth, measuredFall, METRICS, openingLine, spreadOf, valueOf, type LatLon, type Metric, type Row, type SortKey } from '../lib/data.ts'
+import { CONFIDENCE_LABEL, confidenceOf, distanceKm, LEVEL_INDEX, measuredDepth, operatorReading, pastSource, METRICS, openingLine, spreadOf, valueOf, type LatLon, type Metric, type Row, type SortKey } from '../lib/data.ts'
+import { reportAmount } from '../lib/reports.ts'
 import { LEVEL_LABELS, type Level } from '../lib/models.ts'
 import { FREE_DAYS, metricNeeds, sortNeeds } from '../lib/plan.ts'
 import { snowClass, snowScale, type SnowScale } from '../lib/scale.ts'
@@ -114,18 +115,18 @@ export function Rankings(p: RankingsProps) {
         return { text: `${fmtElev(row.vert, p.units)} vertical`, strong: p.sort.key === 'vert' }
     }
   }
-  /** Snow on the ground at the nearest station, where one measures it. */
   const depth = (row: Row): string | null => {
+    const operator = operatorReading(row,'depth',p.level)
+    if (operator) return `${reportAmount('depth',operator.reading,p.units)} resort depth`
     const d = measuredDepth(row)
     return d ? `${fmtSnow(d.v, p.units)} on the ground` : null
   }
-  /** What stands behind the number: model confidence for a forecast, a station reading for the past. */
   const backing = (row: Row): ReactNode => {
     const conf = confidenceOf(row.f, p.metric)
     if (conf) return <><ConfidenceBars level={conf.level} /> {CONFIDENCE_LABEL[conf.level]}</>
     if (!metricDef.past) return row.f ? 'Too few models to rate' : 'No forecast yet'
-    const measured = measuredFall(row, p.metric)
-    return measured ? <><span className="dot-measured" aria-hidden="true" /> Measured at {measured.st}</> : 'Model estimate'
+    const source = pastSource(row,p.metric,p.level)
+    return source ? <><span className="dot-measured" aria-hidden="true" /> {source}</> : valueOf(row,p.metric,p.level)!=null ? 'Model estimate' : 'Unavailable'
   }
   const comparison = (row: Row): ReactNode => {
     const spread = spreadOf(row.f, p.metric, p.level)
@@ -185,10 +186,10 @@ export function Rankings(p: RankingsProps) {
       )}
       <p className="list-note">
         {metricDef.past
-          ? <>Snow that has fallen, in {snowUnitName(p.units)}: <span className="dot-measured" aria-hidden="true" /> measured at a snow station within 10 km where there is one, otherwise the weather models' estimate at {LEVEL_LABELS[p.level].toLowerCase()} elevation.</>
+          ? <>Past snow in {snowUnitName(p.units)}: <span className="dot-measured" aria-hidden="true" /> resort report for this period, then a nearby station, otherwise a model estimate. Depth changes are not measured snowfall.</>
           : <>Forecast snowfall at {LEVEL_LABELS[p.level].toLowerCase()} elevation, in {snowUnitName(p.units)}. On each track the solid part reaches the lowest model, the pale part the highest, and the mark is the consensus.</>}{' '}
         Every track in this list shares one scale.{' '}
-        Snow on the ground is measured at the nearest station. The small bars are the next {sparkDays} days.
+        Depth uses the resort report or a nearby station. Ranges sort by their low end. The small bars are the next {sparkDays} days.
       </p>
     </>
   )
@@ -225,7 +226,7 @@ function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string
             <Th label={`Vertical, ${elevUnit(p.units)}`} desc={desc} active={p.sort.key === 'vert'} onClick={() => sortBy('vert')} />
             <Th label="Base" desc={desc} active={p.sort.key === 'base'} onClick={() => sortBy('base')} />
             <Th label="Summit" desc={desc} active={p.sort.key === 'top'} onClick={() => sortBy('top')} />
-            <Th label={`Depth, ${snowUnit(p.units)}`} desc={desc} active={p.sort.key === 'depth'} onClick={() => sortBy('depth')} title="Snow on the ground, measured at the nearest station" locked={sortNeeds(plan, 'depth') != null} />
+            <Th label={`Depth, ${snowUnit(p.units)}`} desc={desc} active={p.sort.key === 'depth'} onClick={() => sortBy('depth')} title="Resort depth or nearby station; ranges sort by minimum" locked={sortNeeds(plan, 'depth') != null} />
             {METRICS.map((m) => (
               <Th key={m.id} label={m.past ? `Last ${m.short}` : m.short} desc={desc} picked={p.metric === m.id} active={p.sort.key === 'snow' && p.metric === m.id} onClick={() => sortBySnow(m.id)} title={`${m.label}, ${snowUnit(p.units)}`} locked={metricNeeds(plan, m.id) != null} />
             ))}
@@ -235,6 +236,7 @@ function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string
         </thead>
         <tbody>
           {p.visible.map((row, i) => {
+            const depthReport = operatorReading(row,'depth',p.level)
             return (
               <tr key={row.r.id} onClick={() => p.onOpen(row.r.id)}>
                 <td className="rank-n num">{i + 1}</td>
@@ -254,16 +256,16 @@ function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string
                 <td className="num">{fmtElevNum(row.vert, p.units)}</td>
                 <td className="num">{fmtElevNum(row.r.b, p.units)}</td>
                 <td className="num">{fmtElevNum(row.r.t, p.units)}</td>
-                <td className="num">{fmtSnowNum(measuredDepth(row)?.v, p.units)}</td>
+                <td className="num">{depthReport ? reportAmount('depth',depthReport.reading,p.units) : fmtSnowNum(measuredDepth(row)?.v, p.units)}</td>
                 {METRICS.map((m) => {
                   if (metricNeeds(plan, m.id)) return <td key={m.id} className="num is-locked"><IconLock size={12} /></td>
                   const v = valueOf(row, m.id, p.level)
-                  const station = measuredFall(row, m.id)
+                  const source = pastSource(row,m.id,p.level)
                   return m.id === p.metric ? (
                     <td key={m.id} className="is-key"><SnowBadge cm={v} units={p.units} scale={p.scale} /></td>
                   ) : (
-                    <td key={m.id} className="num" title={station ? `Measured at ${station.st}` : undefined}>
-                      {station && <span className="dot-measured" aria-label="measured" />}
+                    <td key={m.id} className="num" title={source ?? undefined}>
+                      {source && <span className="dot-measured" aria-label={source} />}
                       {fmtSnowNum(v, p.units)}
                     </td>
                   )

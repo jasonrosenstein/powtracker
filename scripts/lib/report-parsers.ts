@@ -24,6 +24,7 @@ export function alterraSnow(body: unknown): Parsed {
   const at = /(?:Z|[+-]\d\d:?\d\d)$/i.test(stamp) ? iso(stamp) : null // never infer the CI runner's timezone
   const rows = [['MidMountainArea','Mid-mountain'], ['BaseArea','Base'], ['SummitArea','Summit']].map(([k, fallback]) => {
     const a = obj(r[k]), result = row(str(a.Name) || fallback, at)
+    result.level = k === 'BaseArea' ? 'base' : k === 'SummitArea' ? 'top' : 'mid'
     for (const [key, name] of Object.entries({ day:'Last24Hours', closed:'SinceLiftsClosed', twoDays:'Last48Hours', threeDays:'Last72Hours', week:'Last7Days', depth:'Base' }))
       put(result, key as ReportMetric, a[name+'Cm'], a[name+'In'])
     return result
@@ -43,6 +44,7 @@ export function vailSnow(html: string, place = 'Resort report'): Parsed {
   if (settings.HideSnowReport !== false) return { readings: [] }
   const stamp = str(report.LastUpdatedText).replace(/^Updated\s+/i,'').replace(/ at /i,' ')
   const result = row(settings.UseSummitSnowReadings === true ? 'Summit' : place, /\b(?:[PMCE][DS]T|AK[DS]T|UTC|GMT)$/.test(stamp) ? iso(stamp) : null)
+  if (settings.UseSummitSnowReadings === true) result.level = 'top'
   const halfDay = /overnight/i.test(str(settings.TwelveHrSnowfallLabel)) ? 'overnight' : 'halfDay'
   const fields: [string, string, ReportMetric][] = [['Show24Hr','TwentyFourHourSnowfall','day'], ['Show12Hr','OvernightSnowfall',halfDay], ['Show48Hr','FortyEightHourSnowfall','twoDays'], ['Show7Day','SevenDaySnowfall','week'], ['BaseDepth','BaseDepth','depth'], ['ShowTotalSeasonSnowfall','CurrentSeason','season']]
   for (const [toggle, field, key] of fields) if (settings[toggle] === true) { const a = obj(report[field]); put(result,key,a.Centimeters,a.Inches) }
@@ -62,8 +64,67 @@ export function rcrSnow(body: unknown, expectedName: RegExp, place: string): Par
 export function zoned(local: string, zone: string) {
   if (!/^20\d\d-\d\d-\d\dT\d\d:\d\d$/.test(local)) return null
   const f = new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
-  for (const offset of [1,2,3]) { const ms = Date.parse(local+'Z') - offset * 3600e3; if (Number.isFinite(ms) && f.format(ms).replace(' ','T') === local) return new Date(ms).toISOString() }
-  return null
+  const matches = [-5,-4,1,2,3].map(offset=>Date.parse(local+'Z') - offset * 3600e3)
+    .filter(ms=>Number.isFinite(ms) && f.format(ms).replace(' ','T') === local)
+  return matches.length === 1 ? new Date(matches[0]).toISOString() : null
+}
+
+export const nyMountains = [
+  ['d8b3d7d4','Whiteface','https://whiteface.com/mountain/conditions/'],
+  ['e1f84d1d','Gore','https://goremountain.com/the-mountain/conditions/'],
+  ['f16be645','Belleayre','https://www.belleayre.com/mountain/conditions/'],
+] as const
+
+export function nySnow(html: string, mountain: typeof nyMountains[number][1], print = false): Parsed {
+  const text = html.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ')
+    .replace(/&(?:nbsp|#160);/gi,' ').replace(/&(?:deg|#176);/gi,'°').replace(/&(?:ndash|#8211);/gi,'–').replace(/&amp;/g,'&').replace(/\s+/g,' ')
+  const title = html.match(/<title\b[^>]*>([^<]+)<\/title>/i)?.[1] ?? ''
+  if (!new RegExp(`\\b${mountain}\\b`, 'i').test(title)) throw Error('Wrong mountain')
+  const stamp = print ? text.match(/Reported Conditions for [A-Za-z]+, (?<month>[A-Za-z]+) (?<day>\d{1,2}), (?<year>20\d\d) at (?<hour>\d{1,2}):(?<minute>\d\d)\s*(?<clock>AM|PM)/i)
+    : text.match(/Snow Report Ski day \d+\s*\|\s*(?<hour>\d{1,2}):(?<minute>\d\d)\s*(?<clock>AM|PM)\s*,\s*(?<month>[A-Za-z]+) (?<day>\d{1,2}), (?<year>20\d\d)/i)
+  const fields=stamp?.groups
+  if (!fields || +fields.hour<1 || +fields.hour>12) throw Error('Missing snow report clock')
+  const month = 'january february march april may june july august september october november december'.split(' ').findIndex(name=>name===fields.month.toLowerCase() || name.slice(0,3)===fields.month.toLowerCase())+1
+  const hour = +fields.hour%12 + (fields.clock.toUpperCase()==='PM' ? 12 : 0)
+  const zone = 'America/New_York'
+  const at = zoned(`${fields.year}-${String(month).padStart(2,'0')}-${fields.day.padStart(2,'0')}T${String(hour).padStart(2,'0')}:${fields.minute}`,zone)
+  if (!at) throw Error('Invalid snow report time')
+  const section = text.slice(stamp?.index).split(/Please Take Note|Print Report|Lift Types|\bForecast\s*:/i)[0].trim()
+  const snow = print ? section.match(/Surface Conditions (.{1,400}?) Weather/i)?.[1] : section.match(/Weather Details.{0,450}?\bSnowfall\s+(.{1,400}?)\s+Surface Conditions/i)?.[1]
+  if (!snow) throw Error('Missing snowfall table')
+  const result = row('Resort-wide',at)
+  result.zone = zone
+  const amounts = {day:print?'Snow Last 24 Hours':'Past 24 hrs',twoDays:'Past 48 hrs',threeDays:'Past 72 hrs',week:print?'Snow Last 7 Days':'Last 7 Days',season:'Season Total',depth:'Base Depth'} as const
+  for (const [key,label] of Object.entries(amounts)) {
+    const match = snow.match(new RegExp(`\\b${label}\\s*:\\s*(\\d{1,4}(?:\\.\\d+)?)(?:\\s*[-–]\\s*(\\d{1,4}(?:\\.\\d+)?))?\\s*in\\b`,'i'))
+    if (!match) continue
+    if (match[2]) {
+      if (key!=='depth' || +match[2]<+match[1]) throw Error('Unexpected snow range')
+      result.depthMax = {inches:+match[2]}
+    }
+    put(result,key as ReportMetric,undefined,match[1])
+  }
+  if (!result.values.day && !result.values.depth) throw Error('Missing snow units or values')
+  const totals = [result.values.day,result.values.twoDays,result.values.threeDays,result.values.week,result.values.season].flatMap(amount=>amount?.inches ?? [])
+  const headline = section.match(/(\d+(?:\.\d+)?)\s*in Past 24 hours snowfall/i)
+  if (totals.some((value,index)=>index>0 && value<totals[index-1]) || (headline && +headline[1]!==result.values.day?.inches)) result.conflict = true
+  for (const key of ['lifts','trails'] as const) {
+    const count = section.match(new RegExp(`\\b${key}\\s+(\\d{1,3}) of (\\d{1,3})\\b`,'i'))
+    if (count && +count[2]>0 && +count[1]<=+count[2]) result[key] = {open:+count[1],total:+count[2]}
+  }
+  const weather = section.match(/Temperature\s*(-?\d+)\s*°\s*F\s+([a-z ,/-]{1,45}?)\s+Snow\s/i)
+  if (weather) { result.temperatureC = (+weather[1]-32)*5/9; result.sky = weather[2] }
+  for (const [name,key] of [['Base','temperatureC'],['Mid','midC'],['Summit','summitC']] as const) {
+    const temp = section.match(new RegExp(`${name} Temp(?:erature)?\\s*:\\s*(-?\\d{1,3})\\s*°\\s*F`,'i'))
+    if (temp) result[key] = (+temp[1]-32)*5/9
+  }
+  result.wind = section.match(/Wind(?: Speed)?\s*:\s*([\d –-]{1,15}mph)/i)?.[1]
+  result.surface = section.match(/\bPrimary(?: Surface)?\s*:\s*([a-z /-]{1,50}?)(?= Secondary| Base Depth| Terrain Open|$)/i)?.[1].trim()
+  result.secondary = section.match(/Secondary(?: Surface)?\s*:\s*([a-z /-]{1,50}?)(?= Base Depth| Terrain Open| Cross Country| Gondola|$)/i)?.[1].trim()
+  result.alert = section.match(/\bAlert\s+(.{1,320}?) Weather Details/i)?.[1]
+  const making = section.match(/Snowmaking (.{1,100}?) Snowfall/i)?.[1].match(/Past (24|48) hrs\s*:\s*Yes/i)
+  if (making) result.snowmakingHours = +making[1]
+  return {readings:[result]}
 }
 
 export function seliRain(html: string): Parsed {

@@ -8,7 +8,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { boardByResort, runBoards } from '../lib/run-boards.ts'
 import { RunReport, useDailyRuns } from './DailyRuns.tsx'
-import { LEVEL_INDEX, METRICS, valueOf, type Metric, type Row } from '../lib/data.ts'
+import { LEVEL_INDEX, METRICS, pastSource, valueOf, type Metric, type Row } from '../lib/data.ts'
+import { openingSummary } from '../lib/reports.ts'
 import { LEVEL_LABELS, type Level } from '../lib/models.ts'
 import { snowClass, snowColor, snowRadius, snowScale } from '../lib/scale.ts'
 import { fmtSnow, snowUnit, snowUnitName, snowValue, type Units } from '../lib/units.ts'
@@ -254,7 +255,8 @@ export default function MapView(p: MapViewProps) {
       const cm = hourMs != null ? hourlyAt(row.f, li, hourMs) : bubbles === 'daily' ? (row.f ? row.f.d[li][dayIndex(row.f.d0)] : null) : valueOf(row, p.metric, p.level)
       const amount = cm == null ? 'Unavailable' : hourMs == null ? fmtSnow(cm, p.units) : `${snowValue(cm, p.units).toFixed(2)} ${snowUnit(p.units)}`
       const snow = snowClass(cm, scale) >= 0 ? amount : ''
-      const runs = daily.labels.get(row.r.id)
+      const runs = daily.labels.get(row.r.id) ?? openingSummary(row.reports)
+      const source = bubbles==='total' && p.metric.startsWith('p') && cm!=null ? pastSource(row,p.metric,p.level) ?? 'Model estimate' : null
       return {
         type: 'Feature' as const,
         geometry: { type: 'Point' as const, coordinates: [row.r.lo, row.r.la] },
@@ -266,7 +268,7 @@ export default function MapView(p: MapViewProps) {
           c: snowColor(cm, scale),
           r: snowRadius(cm, scale),
           t: [row.r.n, snow, runs && `Today: ${runs}`].filter(Boolean).join('\n'),
-          label: `${amount} · ${what.toLowerCase()}`,
+          label: [amount,what.toLowerCase(),source].filter(Boolean).join(' · '),
         },
       }
     })
@@ -401,7 +403,7 @@ export default function MapView(p: MapViewProps) {
       <div className={hasTimeline ? 'map-shell has-timeline' : 'map-shell'}>
         <div className="map" ref={el} />
         {popup && createPortal(<><div className="pop-value">{features.find(feature => feature.properties.id === popup.id)?.properties.label}</div>
-          {popupBoard ? <RunReport compact board={popupBoard} data={daily} /> : <span className="muted">Today's run count unavailable</span>}
+          {popupBoard ? <RunReport compact board={popupBoard} data={daily} /> : <span className="muted">{openingSummary(p.rows.find(row=>row.r.id===popup.id)?.reports) ?? "Today's run count unavailable"}</span>}
           <button className="pop-btn" onClick={() => openStorm(popup.id)}>3D storm here</button></>, popup.node)}
         {storm && !free && createPortal(<StormView key={stormId} resort={storm} rows={p.catalog} units={p.units} close={closeStorm} />, document.body)}
         {picking && <form className="map-panel storm-pick" onSubmit={event => {

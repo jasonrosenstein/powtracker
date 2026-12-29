@@ -10,6 +10,8 @@ name: Refresh snow data and publish
 on:
   schedule:
     - cron: '30 8,20 * * *'
+    - cron: '0 9 * * *'
+      timezone: 'America/New_York'
   workflow_dispatch:
   push:
     branches: [main]
@@ -68,7 +70,7 @@ jobs:
         env:
           OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ] && curl -fsSL -o published.json "$LIVE/forecast.json" \
+          if { [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event.schedule }}" = "0 9 * * *" ]; } && curl -fsSL -o published.json "$LIVE/forecast.json" \
             && node -e "const f = JSON.parse(require('fs').readFileSync('published.json', 'utf8')); process.exit(Date.now() - Date.parse(f.generated) < 12 * 3600e3 ? 0 : 1)"; then
             mv published.json public/data/forecast.json
             echo "Reused the forecast published on the site: it is under 12 hours old."

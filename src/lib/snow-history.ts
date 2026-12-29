@@ -1,4 +1,5 @@
 import type { SnowOutlook } from './outlook-history.ts'
+import type { PublishedReport } from './reports.ts'
 
 // data/history/<resortId>.json. Never substitute a model estimate for an observation.
 export type SnowPeriod = '24h' | '72h' | 'report-day' | 'overnight' | '12h' | '48h' | '7d' | 'since-close' | 'storm' | 'unstated'
@@ -24,4 +25,4 @@ export interface SnowHistoryRecord {
   /** issuedAt is when the prospective projection was recorded, not a provider's model cycle. */
   forecast?: { issuedAt: string; elevationM: number; cm: number }
 }
-export interface SnowHistoryFile { version: 1; resortId: string; records: SnowHistoryRecord[]; outlooks?: SnowOutlook[] }
+export interface SnowHistoryFile { version: 1; resortId: string; records: SnowHistoryRecord[]; outlooks?: SnowOutlook[]; operatorReports?: PublishedReport[] }

@@ -1,6 +1,6 @@
 import type { Async } from '../lib/hooks.ts'
-import { reportAge, reportLabels, showAmount, type PublishedReport, type Reading, type ReportFile, type ReportMetric } from '../lib/reports.ts'
-import type { Units } from '../lib/units.ts'
+import { reportAge, reportLabels, reportAmount, type PublishedReport, type Reading, type ReportFile, type ReportMetric } from '../lib/reports.ts'
+import { fmtTemp, type Units } from '../lib/units.ts'
 
 const dateLabel = (at: string, timeZone?: string) => new Date(at).toLocaleString(undefined,{timeZone,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
 const keys = Object.keys(reportLabels) as ReportMetric[]
@@ -11,6 +11,25 @@ function timeLabel({at,zone}: Reading) {
 function fields(r:Reading) {return keys.filter(k=>r.values[k]!==undefined)}
 function label(k: ReportMetric,r: Reading) {return k==='recent' && r.snowDate ? `New snow · ${r.snowDate} (period not stated)` : reportLabels[k]}
 
+export function ReportFacts({reading,report,units,skip}:{reading:Reading;report:PublishedReport;units:Units;skip?:ReportMetric}) {
+  const surface = reading.surface ?? report.surface
+  return <>
+    {reading.conflict && <p className="notice">The resort’s snowfall totals disagree. Not used for rankings.</p>}
+    <dl className="facts num">
+      {fields(reading).filter(key=>key!==skip).map(key=><div key={key}><dt>{key==='depth' && reading.depthMax ? 'Base depth' : label(key,reading)}</dt><dd>{reportAmount(key,reading,units)}</dd></div>)}
+      {reading.temperatureC!=null && <div><dt>Base temp</dt><dd>{fmtTemp(reading.temperatureC,units)}</dd></div>}
+      {reading.midC!=null && <div><dt>Mid temp</dt><dd>{fmtTemp(reading.midC,units)}</dd></div>}
+      {reading.summitC!=null && <div><dt>Summit temp</dt><dd>{fmtTemp(reading.summitC,units)}</dd></div>}
+      {reading.wind && <div><dt>Wind</dt><dd>{reading.wind}</dd></div>}
+      {reading.lifts && <div><dt>Lifts open</dt><dd>{reading.lifts.open} / {reading.lifts.total}</dd></div>}
+      {reading.trails && <div><dt>Trails open</dt><dd>{reading.trails.open} / {reading.trails.total}</dd></div>}
+    </dl>
+    {(reading.sky || surface || reading.secondary || reading.snowmakingHours) && <p>{[reading.sky && `Reported weather: ${reading.sky}`, surface && `Surface: ${surface}`,reading.secondary && `Secondary: ${reading.secondary}`,reading.snowmakingHours && `Snowmaking in past ${reading.snowmakingHours}h`].filter(Boolean).join(' · ')}</p>}
+    {reading.alert && <p className="notice"><b>Operator alert at report time:</b> {reading.alert}</p>}
+    <p className="hint"><a href={report.url} target="_blank" rel="noreferrer">{report.source}</a> · {report.manual ? 'Manually verified' : 'Powtracker checked'} {dateLabel(report.checked,reading.zone)}</p>
+  </>
+}
+
 export function PublishedReadings({items,units}:{items:PublishedReport[];units:Units}) {
   const operator=items.some(x=>x.kind==='operator')
   const rows=items.flatMap(report=>report.readings.map(reading=>({report,reading}))).filter(x=>fields(x.reading).length)
@@ -19,15 +38,13 @@ export function PublishedReadings({items,units}:{items:PublishedReport[];units:U
   const {reading,report}=rows[0], first=fields(reading)[0], rain=rows.some(x=>x.reading.values.rainToday)
   return <section className="chart-card recent" aria-label="Published mountain report">
     <header><h3>{operator ? 'Resort snow report' : 'Local station report'}</h3><p>{timeLabel(reading)}</p></header>
-    <ul className="measured"><li><strong className="num">{showAmount(first,reading.values[first]!,units)}</strong><span><b>{label(first,reading)}</b> · {reading.place}</span></li></ul>
-    {(reading.sky || reading.surface || report.surface) && <p>{[reading.sky && `Reported weather: ${reading.sky}`, (reading.surface || report.surface) && `Surface: ${reading.surface || report.surface}`].filter(Boolean).join(' · ')}</p>}
+    <ul className="measured"><li><strong className="num">{reportAmount(first,reading,units)}</strong><span><b>{label(first,reading)}</b> · {reading.place}</span></li></ul>
+    <ReportFacts reading={reading} report={report} units={units} skip={first}/>
     <p className="hint">{!operator && 'No operator snow total in this update. '}{!rain ? (reading.sky && /rain|drizzle/i.test(reading.sky) ? 'Rain reported; amount not given.' : 'Rainfall not reported.') : 'Gauge amount, not a mountain-wide rain total.'}</p>
-    <p className="hint"><a href={report.url} target="_blank" rel="noreferrer">{report.source}</a> · Last collected {dateLabel(report.checked)}</p>
-    {(rows.length>1 || fields(reading).length>1) && <details className="data"><summary>All published totals and measuring sites</summary>
-      {rows.map(({report:r,reading:obs},i)=><div key={`${r.url}-${i}`}>
+    {rows.length>1 && <details className="data"><summary>Other totals and measuring sites ({rows.length-1})</summary>
+      {rows.slice(1).map(({report:r,reading:obs},i)=><div key={`${r.url}-${i}`}>
         <p><b>{obs.place}</b> · {timeLabel(obs)}</p>
-        <dl className="facts num">{fields(obs).map(k=><div key={k}><dt>{label(k,obs)}</dt><dd>{showAmount(k,obs.values[k]!,units)}</dd></div>)}</dl>
-        {r.url !== report.url && <p className="hint"><a href={r.url} target="_blank" rel="noreferrer">{r.source}</a></p>}
+        <ReportFacts reading={obs} report={r} units={units}/>
       </div>)}
     </details>}
   </section>
@@ -35,5 +52,7 @@ export function PublishedReadings({items,units}:{items:PublishedReport[];units:U
 export function ResortReport({id,units,data}:{id:string;units:Units;data:Async<ReportFile>}) {
   if (data.status==='loading') return <p className="status">Loading published mountain reports…</p>
   if (data.status==='error') return <p className="status">The mountain reports could not be loaded. Forecasts below are separate.</p>
-  return <PublishedReadings items={data.data.resorts[id]??[]} units={units}/>
+  const failed = data.data.failed?.[id]
+  return <>{failed && <p className="notice">Couldn’t refresh the <a href={failed} target="_blank" rel="noreferrer">operator report</a>. Check the dates on any saved readings.</p>}
+    <PublishedReadings items={data.data.resorts[id]??[]} units={units}/></>
 }

@@ -1,0 +1,14 @@
+{
+  "d8b3d7d4": [{
+    "kind": "operator", "manual": true, "source": "Whiteface · ORDA",
+    "url": "https://whiteface.com/mountain/conditions/", "checked": "2026-12-29T14:03:59Z",
+    "readings": [{
+      "place": "Resort-wide", "at": "2026-12-29T13:33:00.000Z", "zone": "America/New_York",
+      "values": {"day":{"inches":22},"week":{"inches":26},"depth":{"inches":20},"season":{"inches":46}},
+      "depthMax": {"inches":44}, "surface":"Powder", "secondary":"Packed Powder",
+      "sky":"Snow", "temperatureC":-1.666667, "midC":-5, "summitC":-7.777778, "wind":"5-10 mph", "snowmakingHours":48,
+      "lifts":{"open":0,"total":12}, "trails":{"open":0,"total":97},
+      "alert":"8:35 AM ET · Lift openings delayed by power loss and storm cleanup."
+    }]
+  }]
+}

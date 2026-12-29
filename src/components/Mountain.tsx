@@ -5,6 +5,7 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { fetchAvalancheDanger, hasAvalancheService } from '../lib/avalanche.ts'
 import { openingLine, type Row } from '../lib/data.ts'
+import { openingSummary } from '../lib/reports.ts'
 import { fmtAgo, useAsync } from '../lib/hooks.ts'
 import { fetchMountainWeather, SKY_WORDS, windAdvice } from '../lib/mountain-weather.ts'
 import { fetchData } from '../lib/origin.ts'
@@ -56,6 +57,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
   const classes = difficultyClasses(r)
   const feed = liveFeedFor(r)
   const runBoard = boardByResort.get(r.id)
+  const counts = openingSummary(row.reports)
   const feedKey = feed ? (feed.provider === 'mtnpowder' ? `m${feed.id}` : `i${feed.slug}`) : ''
   const [openOnly, setOpenOnly] = useState(false)
 
@@ -158,10 +160,10 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
       {!feed && !board && !runBoard && (
         <section className="chart-card live">
           <header>
-            <h3>{opening ? opening.text : 'Current operating status unavailable'}</h3>
+            <h3>{counts ?? opening?.text ?? 'Current operating status unavailable'}</h3>
             <p>
               {opening && <>{opening.detail} <a href={opening.source} target="_blank" rel="noreferrer">Source</a>. </>}
-              Powtracker doesn’t have a live lift or trail feed for this mountain.
+              {counts ? 'Powtracker has reported counts but no live list of individual trails and lifts.' : 'Powtracker doesn’t have a live lift or trail feed for this mountain.'}
             </p>
           </header>
           {r.w && <div className="links"><a className="ghost-btn" href={r.w} target="_blank" rel="noreferrer">Today's lifts and trails on the resort's site</a></div>}

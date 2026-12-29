@@ -62,6 +62,27 @@ describe('measured snow', () => {
   const reading = (k: Observation['k'], v: number, hoursAgo: number): Observation => ({ k, v, at: new Date(NOW - hoursAgo * 3_600_000).toISOString(), st: 'Station', z: 2000, km: 3, src: 'Test' })
   const withObs = (...o: Observation[]): Row => ({ ...row('M', 1000, 2000, { f: forecast(20) }), o })
 
+  it('ranks exact operator windows before stations, respecting level, time, zero and conflicts',()=>{
+    const site=withObs(reading('new24',4,1))
+    const at=new Date(NOW-3600e3).toISOString()
+    site.reports=[{kind:'operator',source:'Operator',checked:new Date(NOW).toISOString(),url:'https://example.org',readings:[{place:'Resort-wide',at,values:{day:{inches:22},week:{inches:26},depth:{inches:20},today:{inches:8}}}]}]
+    const report=site.reports[0].readings[0]
+    expect(valueOf(site,'p24','mid',NOW)).toBeCloseTo(55.88)
+    expect(valueOf(site,'p72','mid',NOW)).toBe(5)
+    expect(valueOf(site,'w7','mid',NOW)).toBe(20)
+    report.values.threeDays={metric:0}
+    expect(valueOf(site,'p72','top',NOW)).toBe(0)
+    report.level='top'
+    expect(valueOf(site,'p24','mid',NOW)).toBe(4)
+    report.conflict=true
+    expect(valueOf(site,'p24','top',NOW)).toBe(4)
+    report.conflict=false
+    for (const stamp of [null,'2026-11-17','2026-11-17T13:00:00Z','2026-11-16T10:00:00Z']) {
+      report.at=stamp
+      expect(valueOf(site,'p24','top',NOW)).toBe(4)
+    }
+  })
+
   it('ranks fallen snow by a fresh station reading, and by the model estimate without one', () => {
     expect(valueOf(withObs(reading('new24', 18, 5)), 'p24', 'mid', NOW)).toBe(18)
     expect(valueOf(withObs(), 'p24', 'mid', NOW)).toBe(2)
@@ -71,6 +92,7 @@ describe('measured snow', () => {
     const r = withObs(reading('change24', 9, 2), reading('new24', 14, 6))
     expect(measuredFall(r, 'p24', NOW)?.k).toBe('new24')
     expect(measuredFall(withObs(reading('change24', 9, 2)), 'p24', NOW)?.v).toBe(9)
+    expect(valueOf(withObs(reading('change24', 9, 2)), 'p24', 'mid', NOW)).toBe(2)
   })
   it('does not pass a stale reading off as the last 24 hours', () => {
     const r = withObs(reading('new24', 30, 50))

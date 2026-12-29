@@ -9,12 +9,19 @@ export type ReportMetric = keyof typeof reportLabels
 // Snow in cm; liquid rain in mm. Keep the operator’s inches as well if published: the two
 // editions of a snow report can be rounded independently and need not convert exactly.
 export type Amount = { metric?: number; inches?: number }
-export type Reading = { place: string; at: string | null; elevationM?: number; values: Partial<Record<ReportMetric, Amount>>; snowDate?: string; zone?: string; sky?: string; surface?: string }
+export type OpeningCount = { open: number; total: number }
+export type Reading = {
+  place: string; at: string | null; elevationM?: number; values: Partial<Record<ReportMetric, Amount>>
+  snowDate?: string; zone?: string; sky?: string; surface?: string; secondary?: string
+  depthMax?: Amount; temperatureC?: number; midC?: number; summitC?: number; wind?: string
+  snowmakingHours?: number; trails?: OpeningCount; lifts?: OpeningCount; alert?: string; conflict?: boolean
+  level?: 'base' | 'mid' | 'top'
+}
 export type PublishedReport = {
   kind: 'operator' | 'station'; source: string; url: string; checked: string
-  surface?: string; readings: Reading[]
+  surface?: string; readings: Reading[]; manual?: true
 }
-export type ReportFile = { version: 1; generated: string; resorts: Record<string, PublishedReport[]> }
+export type ReportFile = { version: 1; generated: string; resorts: Record<string, PublishedReport[]>; failed?: Record<string, string>; checked?: Record<string,string> }
 
 export function showAmount(k: ReportMetric, a: Amount, units: 'metric' | 'imperial') {
   const rain = k === 'rainToday', scale = rain ? 25.4 : 2.54
@@ -26,5 +33,27 @@ export function showAmount(k: ReportMetric, a: Amount, units: 'metric' | 'imperi
 
 export function reportAge(at: string | null, now = Date.now()) {
   const age = at ? now - Date.parse(at) : NaN
-  return !Number.isFinite(age) || age < -3600e3 ? 'unknown' : age > 36 * 3600e3 ? 'older' : 'recent'
+  return !Number.isFinite(age) || age < 0 ? 'unknown' : age > 36 * 3600e3 ? 'older' : 'recent'
+}
+
+export function reportAmount(key: ReportMetric, reading: Reading, units: 'metric' | 'imperial') {
+  const low = showAmount(key, reading.values[key]!, units)
+  return key === 'depth' && reading.depthMax ? `${low.split(' ')[0]}–${showAmount(key, reading.depthMax, units)}` : low
+}
+
+export function openingSummary(reports?: PublishedReport[], now = Date.now()) {
+  for (const report of reports ?? []) {
+    if (report.kind!=='operator') continue
+    for (const reading of report.readings) {
+      if (!reading.at || !reading.zone || !reading.trails) continue
+      const at = Date.parse(reading.at), checked = Date.parse(report.checked)
+      if (!(at<=checked && checked<=now && now-at<6*3600e3)) continue
+      const local = new Intl.DateTimeFormat('en-US',{timeZone:reading.zone})
+      if (local.format(now)!==local.format(at)) continue
+      const time = new Date(at).toLocaleTimeString(undefined,{timeZone:reading.zone,hour:'numeric',minute:'2-digit',timeZoneName:'short'})
+      const {trails,lifts} = reading
+      return `${trails.open}/${trails.total} trails${lifts ? ` · ${lifts.open}/${lifts.total} lifts` : ''} open · ${time}`
+    }
+  }
+  return null
 }

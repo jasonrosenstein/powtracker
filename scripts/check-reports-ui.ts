@@ -22,10 +22,7 @@ try {
       assert.equal(await card.locator('.measured strong').innerText(),showAmount(first,reading.values[first]!,'imperial'))
       if(reading.sky) assert((await card.innerText()).includes(`Reported weather: ${reading.sky}`))
       if(reading.surface) assert((await card.innerText()).includes(`Surface: ${reading.surface}`))
-      if(reading.values.depth) {
-        await card.locator('summary').click()
-        assert((await card.locator('dl').first().innerText()).includes('Snow depth'))
-      }
+      if(reading.values.depth) assert((await card.innerText()).includes('Snow depth'))
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal overflow')
       console.log(`PASS ${width}px ${id}: ${first}, attribution, independent of model network`)
       await page.close()

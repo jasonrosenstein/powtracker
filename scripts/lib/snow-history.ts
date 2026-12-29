@@ -1,6 +1,6 @@
 import { parseHourly, snowAtLevel, timeAt, type OpenMeteoLocation } from '../../src/lib/forecast.ts'
 import { r1, windowSum } from '../../src/lib/snow.ts'
-import type { ReportFile, ReportMetric } from '../../src/lib/reports.ts'
+import type { PublishedReport, ReportFile, ReportMetric } from '../../src/lib/reports.ts'
 import type { SnowHistoryRecord, SnowPeriod } from '../../src/lib/snow-history.ts'
 import type { ObservationsFile, Resort } from '../../src/lib/types.ts'
 import type { SnowOutlook } from '../../src/lib/outlook-history.ts'
@@ -17,7 +17,7 @@ const instant = (s: unknown) => typeof s === 'string' && /T.*(?:Z|[+-]\d\d:?\d\d
 /** Precomputed rolling 24h totals (not calendar days), one for each of 48 upcoming hour boundaries. */
 export interface Projection { firstStartMs: number; heights: number[]; totals: (number | null)[][] }
 export interface ForecastRun { generated: string; issuedAt: string; resorts: Record<string, Projection> }
-export interface SnowState { version: 1; records: Record<string, SnowHistoryRecord[]>; queue: ForecastRun[]; outlooks?: Record<string, SnowOutlook[]> }
+export interface SnowState { version: 1; records: Record<string, SnowHistoryRecord[]>; queue: ForecastRun[]; outlooks?: Record<string, SnowOutlook[]>; operatorReports?: Record<string, PublishedReport[]> }
 export function emptyState(): SnowState { return { version: 1, records: {}, queue: [] } }
 
 // Open-Meteo supplies one UTC offset for the response. Be conservative if a slice crosses
@@ -74,7 +74,7 @@ export function collect(obs: ObservationsFile, reports: ReportFile, now: number)
   }
   for (const [id, list] of Object.entries(reports.resorts)) for (const report of list) for (const r of report.readings) {
     const at = instant(r.at), checked = instant(report.checked)
-    if (!usable(at, checked) || !r.place || !report.source) continue
+    if (!usable(at, checked) || !r.place || !report.source || r.conflict) continue
     for (const [metric, period] of priorities) {
       const a = r.values[metric]
       if (!a) continue
@@ -111,6 +111,26 @@ export function matchForecast(row: SnowHistoryRecord, queue: ForecastRun[], id: 
   }
 }
 
+export function archiveReports(previous: Record<string,PublishedReport[]>, incoming: Record<string,PublishedReport[]>, now: number) {
+  const archive: Record<string,PublishedReport[]> = {}
+  for (const id of new Set([...Object.keys(previous),...Object.keys(incoming)])) {
+    const saved = new Map<string,PublishedReport>()
+    for (const report of [...previous[id] ?? [],...incoming[id] ?? []]) {
+      const checked = instant(report.checked)
+      if (report.kind!=='operator' || !(checked<=now)) continue
+      for (const reading of report.readings) {
+        const at = instant(reading.at)
+        if (!(at>=now-HISTORY_DAYS*DAY && at<=checked) || !reading.place || !Object.keys(reading.values).length) continue
+        const key = JSON.stringify([report.source,reading.place,reading.level,at])
+        const old = saved.get(key)
+        if (!old || instant(old.checked)<checked) saved.set(key,{...report,readings:[reading]})
+      }
+    }
+    if (saved.size) archive[id]=[...saved.values()].sort((left,right)=>instant(right.readings[0].at)-instant(left.readings[0].at))
+  }
+  return archive
+}
+
 export function advance(state: SnowState, incoming: Record<string, SnowHistoryRecord[]>, fresh: ForecastRun | undefined, now: number): SnowState {
   const cutoff = now - HISTORY_DAYS * DAY
   const queue = state.queue.filter(r => instant(r.issuedAt) >= now - QUEUE_DAYS * DAY && instant(r.issuedAt) <= now)
@@ -122,10 +142,10 @@ export function advance(state: SnowState, incoming: Record<string, SnowHistoryRe
     for (const row of [...state.records[id] ?? [], ...incoming[id] ?? []]) {
       if (instant(row.at) < cutoff || (row.snowDate && Date.parse(row.snowDate) < cutoff)) continue
       // Same-named station plots at different heights/distances can both be real readings.
-      const key = JSON.stringify([row.kind, row.source, row.url ?? '', row.site, row.start ? row.elevationM : null,
+      const key = JSON.stringify([row.kind, row.source, row.kind==='operator' ? '' : row.url ?? '', row.site, row.start ? row.elevationM : null,
         row.start ? row.distanceKm : null, row.period, row.snowDate ?? row.at])
       const old = kept.get(key)
-      if (old && old.collectedAt >= row.collectedAt) continue
+      if (old && instant(old.collectedAt) >= instant(row.collectedAt)) continue
       // Corrections can update the measured amount, never manufacture a fresh issue after the event.
       // Once a projection has been assigned, keep it after the pending queue expires.
       const forecast = old?.elevationM === row.elevationM ? old?.forecast ?? row.forecast : row.forecast
@@ -133,5 +153,5 @@ export function advance(state: SnowState, incoming: Record<string, SnowHistoryRe
     }
     if (kept.size) records[id] = [...kept.values()].sort((a,b) => b.at.localeCompare(a.at) || a.site.localeCompare(b.site) || a.period.localeCompare(b.period))
   }
-  return { version: 1, records, queue, outlooks: state.outlooks }
+  return { version: 1, records, queue, outlooks: state.outlooks, operatorReports:state.operatorReports }
 }

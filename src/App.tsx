@@ -132,7 +132,7 @@ export function App() {
   const [reportsOnly, setReportsOnly] = useState(false)
   // Independent of forecasts: a missing report snapshot must never block the rest of the site.
   const reports = useAsync(async signal => {
-    const res = await fetchData('reports.json', { signal })
+    const res = await fetchData('reports.json', { signal, cache:'no-cache' })
     if (!res.ok) throw Error('Reports unavailable')
     const file: ReportFile = await res.json()
     if (file.version !== 1 || !file.resorts) throw Error('Invalid report snapshot')
@@ -203,18 +203,18 @@ export function App() {
   const order = useMemo(() => (sort.key === 'near' && !here ? { key: 'snow' as SortKey, desc: true } : sort), [sort, here])
 
   const filterKey = JSON.stringify(filters)
-  const filtered = useMemo(() => (data ? applyFilters(data.rows, filters) : []), [data, filterKey])
+  const rows = useMemo(() => (data?.rows ?? []).map(row=>reports.status==='ready' ? {...row,reports:reports.data.resorts[row.r.id]} : row),[data,reports])
+  const filtered = useMemo(() => applyFilters(rows, filters), [rows, filterKey])
   const sorted = useMemo(() => sortRows(filtered, order.key, order.desc, metricOk, level, here), [filtered, order, metricOk, level, here])
   // Saved mountains ignore the pass, region and size filters, but the search box still narrows them.
   const savedRows = useMemo(() => {
-    if (!data) return []
-    const mine = applyFilters(data.rows.filter((row) => saved.includes(row.r.id)), { ...NO_FILTERS, query })
+    const mine = applyFilters(rows.filter((row) => saved.includes(row.r.id)), { ...NO_FILTERS, query })
     return sortRows(mine, order.key, order.desc, metricOk, level, here)
-  }, [data, saved, query, order, metricOk, level, here])
+  }, [rows, saved, query, order, metricOk, level, here])
   const reportedRows = useMemo(() => sorted.filter(row => recentOperators.has(row.r.id)), [sorted, recentOperators])
   const ranked = reportsOnly ? reportedRows : sorted
   const measured = useMemo(() => ranked.filter((row) => row.o).length, [ranked])
-  const openRow = data && openId ? data.rows.find((row) => row.r.id === openId) : undefined
+  const openRow = openId ? rows.find((row) => row.r.id === openId) : undefined
   const closeDetail = useCallback(() => setOpenId(null), [setOpenId])
   const view = useRef<HTMLElement>(null)
 

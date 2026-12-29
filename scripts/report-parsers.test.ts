@@ -1,6 +1,62 @@
 import { describe, expect, it } from 'vitest'
-import { alterraSnow, hakubaSnow, ltsReading, rcrSnow, seliRain, vailSnow, zoned } from './lib/report-parsers.ts'
-import { reportAge, showAmount } from '../src/lib/reports.ts'
+import { alterraSnow, hakubaSnow, ltsReading, nySnow, rcrSnow, seliRain, vailSnow, zoned } from './lib/report-parsers.ts'
+import { openingSummary, reportAge, reportAmount, showAmount, type PublishedReport } from '../src/lib/reports.ts'
+import backfill from '../data/operator-backfill.json'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { PublishedReadings } from '../src/components/ResortReport.tsx'
+import { operatorFeeds } from './lib/operator-feeds.ts'
+
+describe('New York operator boards',()=>{
+  const page=`<title>Whiteface Snow Report</title> <script>Past 24 hrs:88 in</script>
+    <h2>Snow Report</h2> Ski day 30 | 8:33 AM , December 29, 2026 Tuesday Dec 29 2026
+    Temperature 29&deg;F Snow Snow Powder Primary Surface 22 in Past 24 hours snowfall
+    Lifts 0 of 12 Trails 0 of 97 Alert December 29 | 8:35am Delayed openings
+    Weather Details Base Temp:29°F Mid Temp:23°F Summit Temp:18°F Wind:5-10 mph
+    Snowmaking Past 48 hrs:Yes Snowfall Past 24 hrs:22 in Last 7 Days:26 in
+    Base Depth:20 - 44 in Season Total:46 in Surface Conditions Primary:Powder Secondary:Packed Powder Terrain Open 0%`
+  const items = backfill.d8b3d7d4 as PublishedReport[]
+  it('recovers a changed layout from a verified printable report, never after an access refusal',async()=>{
+    const printable=`<title>Printable Mountain Conditions - Whiteface Mountain</title> Trails Open 0 Lifts Open 0
+      Reported Conditions for Tuesday, Dec 29, 2026 at 08:33 am Surface Conditions Primary Surface: Powder
+      Secondary Surface: Packed Powder Base Depth: 20 - 44 in. Snow Last 24 Hours: 22 in. Snow Last 7 Days: 26 in.
+      Season Total: 46 in. Weather Base Temperature: 29° F / -1 °C Wind Speed: 5-10 mph Forecast: Snow`
+    const feed=operatorFeeds(async url=>url.endsWith('/print/')?printable:'<title>Whiteface</title>New layout')[0]
+    const result=await feed.load()
+    expect(result.url).toBe('https://whiteface.com/mountain/conditions/print/')
+    expect(result.readings[0]).toMatchObject({at:items[0].readings[0].at,values:items[0].readings[0].values,surface:'Powder'})
+    expect(result.readings[0].sky).toBeUndefined()
+    expect(result.readings[0].trails).toBeUndefined()
+    const calls:string[]=[]
+    const blocked=operatorFeeds(async url=>{calls.push(url);throw Error('HTTP 403')})[0]
+    await expect(blocked.load()).rejects.toThrow('HTTP 403')
+    expect(calls).toEqual([blocked.url])
+  })
+  it('uses the snow clock and table, not a later alert, weather or snowmaking',()=>{
+    const [reading]=nySnow(page,'Whiteface').readings
+    expect(reading.at).toBe('2026-12-29T13:33:00.000Z')
+    expect(reading.values).toEqual(items[0].readings[0].values)
+    expect(reading).toMatchObject({sky:'Snow',surface:'Powder',secondary:'Packed Powder',trails:{open:0,total:97},lifts:{open:0,total:12},snowmakingHours:48,midC:-5})
+    expect(reading.alert).toContain('Delayed')
+    expect(reportAmount('depth',reading,'imperial')).toBe('20–44 in')
+    expect(reportAmount('depth',reading,'metric')).toBe('50.8–111.8 cm')
+  })
+  it('renders the verified report without requiring an expansion and expires operations',()=>{
+    const html=renderToStaticMarkup(createElement(PublishedReadings,{items,units:'imperial'}))
+    for(const text of ['22 in','20–44 in','26 in','46 in','29°F','Powder','Snow','0 / 12','0 / 97','delayed','Manually verified']) expect(html).toContain(text)
+    expect(openingSummary(items,Date.parse('2026-12-29T14:05Z'))).toContain('0/97 trails · 0/12 lifts')
+    expect(openingSummary(items,Date.parse('2026-12-29T23:30Z'))).toBeNull()
+  })
+  it('rejects wrong resort, inverted depth, clock gaps and ambiguous daylight time',()=>{
+    expect(()=>nySnow(page,'Gore')).toThrow()
+    expect(()=>nySnow(page.replace('20 - 44','44 - 20'),'Whiteface')).toThrow()
+    expect(zoned('2026-03-08T02:30','America/New_York')).toBeNull()
+    expect(zoned('2026-11-01T01:30','America/New_York')).toBeNull()
+    expect(zoned('2026-07-01T08:33','America/New_York')).toBe('2026-07-01T12:33:00.000Z')
+    expect(nySnow(page.replace('26 in','6 in'),'Whiteface').readings[0].conflict).toBe(true)
+    expect(nySnow(page.replace('0 of 97','--'),'Whiteface').readings[0].trails).toBeUndefined()
+  })
+})
 
 describe('the sources behind published mountain reports',()=>{
   it('keeps all measured elevations even without base depth; uses snow time, not lift time',()=>{
