@@ -30,7 +30,9 @@ function metric(place:string,stamp:ReturnType<typeof clock>,depth:string,day?:st
 function louise(text:string):Parsed {
   const readings=['Upper','Mid'].map((area):Reading=>{
     const section=requireMatch(text,new RegExp(`${area} Mountain Snowfall (\\w+) (\\d{1,2}), (20\\d\\d) \\| (\\d{1,2}:\\d\\d) (am|pm) (.{1,350}?) This Season`,'i'))
-    const stamp=clock(englishDate(section[1],section[2],section[3]),section[4],'America/Edmonton',section[5])
+    const date=englishDate(section[1],section[2],section[3])
+    const albertaTime=date>='2026-11-01'?'Etc/GMT+6':'America/Edmonton'
+    const stamp=clock(date,section[4],albertaTime,section[5])
     const values:Reading['values']={}
     const fields:[ReportMetric,string][]=[['overnight','Overnight'],['day','Last 24 Hours'],['twoDays','Last 48 Hours'],['week','Last 7 Days'],['depth','Base'],['season','This Season']]
     let remaining=section[6]+' This Season'

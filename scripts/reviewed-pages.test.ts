@@ -42,9 +42,12 @@ it('keeps separate sites and measured zeroes, rejecting inconsistent amounts or 
   const text=`<title>Ski Louise</title>Upper ${table} Mid ${table.replace('82 cm 32.28','68 cm 26.77')}`
   const result=parse('a29f5a7e',text)
   expect(result.readings.map(row=>row.values.depth?.metric)).toEqual([82,68])
-  expect(result.readings[0]).toMatchObject({at:'2026-12-29T16:47:00.000Z',values:{day:{metric:0,inches:0}}})
+  expect(result.readings[0]).toMatchObject({at:'2026-12-29T15:47:00.000Z',values:{day:{metric:0,inches:0}}})
+  const transition=text.replaceAll('December 29, 2026 | 9:47 am','November 1, 2026 | 1:30 am')
+  expect(parse('a29f5a7e',transition).readings[0].at).toBe('2026-11-01T07:30:00.000Z')
+  expect(parse('a29f5a7e',text.replaceAll('2026','2025')).readings[0].at).toBe('2025-12-29T16:47:00.000Z')
   expect(()=>parse('a29f5a7e',text.replace('32.28','40'))).toThrow('units')
-  expect(zoned('2026-11-01T01:30','America/Edmonton')).toBeNull()
+  expect(zoned('2025-11-02T01:30','America/Edmonton')).toBeNull()
   expect(zoned('2026-03-08T02:20','America/Denver')).toBeNull()
 })
 
