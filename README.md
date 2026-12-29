@@ -179,9 +179,15 @@ custom domain in the repository's Pages settings. On Open-Meteo's free tier (10,
 only) one refresh costs about 2.1 calls per mountain: about 3,600 for the 1,750 tracked. Set `OPEN_METEO_API_KEY` to use a paid plan: it lifts the limits,
 allows commercial use, and makes tracking every ski area in OpenSkiMap (about 4,400) affordable.
 
+## Cumulative storm map
+
+On **Map → 3D storm**, tap a location, use the map center or enter `latitude, longitude`. Resort popups also open the forecast. A link like `#map=&storm=50,-123` works without a resort match. Playback starts at zero new accumulation for the first forecast interval and adds each hour from one model issue. **Storm max** follows the same point throughout playback: the highest total on the loaded mesh at the end of the selected forecast window. Load more hours for a longer window where available. **Hourly** shows individual intervals instead.
+
+The viewer uses Open-Meteo spatial files, selecting regional grids where available, then ECMWF IFS or NOAA GFS. The displayed grid spacing is approximate. The 161 × 161 terrain mesh interpolates the model, not a separate forecast at each vertex. The surface exaggerates heights. Snowfall is estimated from snow water and temperature or, when snow water is unavailable, precipitation and temperature. Precipitation includes rain and snow as liquid water. Missing hours stop accumulation; blank regions have no estimate. Polar locations beyond the model grid use its nearest supported latitude, without Mapzen relief.
+
 ## Daily run reports
 
-The Map tab shows dated named-run counts for participating Eastern US ski areas. Open **Run reports · Today** to search by name or area and see the operator's wording. The count includes entries marked Open with notes, identified separately. Partial and restricted openings are not counted as open. Missing or stale reports are unknown, not closures.
+The Map tab shows dated named-run counts for participating US and Canadian ski areas. Open **Run reports · Today** to search by name or area and see the operator's wording. **Mountain and trails → Trails and lifts today** separates the two inventories and includes scheduled lift hours where available. The count includes entries marked Open with notes, identified separately. Partial and restricted openings, scheduled service and holds are not counted as open. Missing or stale reports are unknown, not closures. Research reviews can flag sources or ambiguous wording; only operator records supply operating status.
 
 `npm run data:runs` builds `public/data/daily-runs.json` independently of snowfall history. The existing Pages publish workflow attempts it before building. It does not block a weather release on an operator outage. The map snapshot expires at each board's local midnight; mountain details can show a newer dated report where a matching browser feed is available.
 

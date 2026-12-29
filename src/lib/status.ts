@@ -171,14 +171,11 @@ const RATINGS: Record<string, string> = {
   Park: 'Park',
 }
 
-/** The resort's wording reduced to a state. Anything unrecognised counts as closed. */
 export function openState(status: string): OpenState {
   const s = status.toLowerCase().replace(/_/g, ' ')
-  if (s === 'unknown' || s === '') return 'unknown'
-  if (/hold|delay|standby|wind|weather/.test(s)) return 'hold'
-  if (/schedul|expected|opening|pending|preparation/.test(s)) return 'scheduled'
-  if (/^open|groomed/.test(s)) return 'open'
-  return 'closed'
+  if (/^closed\b/.test(s)) return 'closed'
+  const state = category({ label: s, note: '' })
+  return state === 'partial' || state === 'noted' ? 'unknown' : state
 }
 
 const STATE_TEXT: Record<OpenState, string> = { open: 'Open', closed: 'Closed', hold: 'On hold', scheduled: 'In preparation', unknown: 'Not reported' }
@@ -203,7 +200,7 @@ export function parseFeed(feed: Record<string, unknown>, today = new Date()): Li
   const lifts: LiveLift[] = areas.flatMap((a) =>
     (a.Lifts ?? []).map((l) => {
       const hours = (l.Hours as Record<string, { Open?: string; Close?: string }> | undefined)?.[weekday]
-      const statusText = text(l.Status) || 'Closed'
+      const statusText = text(l.Status) || 'Not reported'
       return {
         name: text(l.Name),
         area: text(a.Name),
@@ -283,7 +280,7 @@ function slopeRating(s: IntermapsItem): string {
 export function parseIntermaps(feed: { lifts?: IntermapsItem[]; slopes?: IntermapsItem[]; routes?: IntermapsItem[] }, slug: string): LiveStatus {
   const lifts: LiveLift[] = (feed.lifts ?? []).map((l) => {
     const state = openState(l.status ?? '')
-    return { name: text(l.popup?.title), area: '', type: text(l.popup?.subtitle ?? l.subtitle), state, statusText: STATE_TEXT[state], hours: '', wait: '' }
+    return { name: text(l.popup?.title), area: '', type: text(l.popup?.subtitle ?? l.subtitle), state, statusText: l.status || STATE_TEXT[state], hours: '', wait: '' }
   })
   const trail = (s: IntermapsItem, route: boolean): LiveTrail => {
     const state = openState(s.status ?? '')
@@ -295,7 +292,7 @@ export function parseIntermaps(feed: { lifts?: IntermapsItem[]; slopes?: Interma
       number,
       area: '',
       state,
-      statusText: STATE_TEXT[state],
+      statusText: s.status || STATE_TEXT[state],
       rating: route ? 'Ski route' : slopeRating(s),
       groomed: false,
     }
@@ -304,8 +301,7 @@ export function parseIntermaps(feed: { lifts?: IntermapsItem[]; slopes?: Interma
   const named = lifts.filter((l) => l.name)
   return {
     name: slug,
-    // The feed has no resort-wide status: the mountain is open if a lift is running.
-    operating: named.some((l) => l.state === 'open') ? 'Open' : 'Closed',
+    operating: named.some((l) => l.state === 'open') ? 'Open' : named.length && named.every(lift => lift.state === 'closed') ? 'Closed' : 'Unknown',
     updated: null,
     lifts: named,
     trails: trails.filter((t) => t.name || t.number),

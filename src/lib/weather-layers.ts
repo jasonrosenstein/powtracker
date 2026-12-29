@@ -22,6 +22,7 @@ export interface ModelLayer {
 }
 
 export const MODEL_LAYERS: readonly ModelLayer[] = [
+  { id: 'ifs', variable: 'snowfall_water_equivalent', domain: 'ecmwf_ifs', label: 'Hourly snow · Global 9 km', legend: 'ECMWF IFS · ~9 km · Snow water, mm/h', ticks: [0.1, 0.25, 0.5, 1, 2, 4] },
   { id: 'snowfall_water_equivalent', label: 'Hourly snow · Global', legend: 'GFS · ~13 km · Snow water, mm/h', ticks: [0.1, 0.25, 0.5, 1, 2, 4] },
   { id: 'hrrr', variable: 'snowfall_water_equivalent', domain: HRRR_DOMAIN, label: 'Hourly snow · US 3 km', legend: 'HRRR · US 3 km · Snow water, mm/h', ticks: [0.1, 0.25, 0.5, 1, 2, 4] },
   { id: 'precipitation', label: 'Rain and snow', legend: 'Precipitation, mm per hour', ticks: [0.1, 1, 5, 15, 30] },

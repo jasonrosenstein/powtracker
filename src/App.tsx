@@ -317,7 +317,7 @@ export function App() {
         {tab === 'map' && (
           <Suspense fallback={<div className="loading">Loading the map…</div>}>
             <h1 className="sr-only">Snow map, {period}</h1>
-            <MapView rows={filtered} fitKey={filterKey} metric={metricOk} level={level} units={units} dark={dark} generated={data.generated} onOpen={setOpenId} />
+            <MapView rows={filtered} catalog={data.rows} fitKey={filterKey} metric={metricOk} level={level} units={units} dark={dark} generated={data.generated} onOpen={setOpenId} />
           </Suspense>
         )}
         </>}

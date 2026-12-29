@@ -13,7 +13,7 @@ import { LEVEL_LABELS, type Level } from '../lib/models.ts'
 import { snowClass, snowColor, snowRadius, snowScale } from '../lib/scale.ts'
 import { fmtSnow, snowUnit, snowUnitName, snowValue, type Units } from '../lib/units.ts'
 import { fetchModelRun, fetchRadar, HRRR_DOMAIN, MODEL_LAYERS, modelSourceUrl, radarTiles, SNOWFALL_SCALE, type ModelRun, type OverlayId, type RadarFrames } from '../lib/weather-layers.ts'
-import { hourlyAt } from '../lib/storm.ts'
+import { coordinates, hourlyAt } from '../lib/storm.ts'
 import { StormView } from './StormView.tsx'
 import { Segmented } from './Controls.tsx'
 import { IconPause, IconPlay } from './icons.tsx'
@@ -62,6 +62,7 @@ async function ensureOmProtocol(): Promise<void> {
 
 export interface MapViewProps {
   rows: readonly Row[]
+  catalog: readonly Row[]
   /** Changes when the filters do, so the map can frame the new set of mountains. */
   fitKey: string
   metric: Metric
@@ -85,7 +86,10 @@ export default function MapView(p: MapViewProps) {
   const [ready, setReady] = useState(false)
   const [bubbles, setBubbles] = useState<'total' | 'daily' | 'hourly'>('total')
   const [stormId, setStormId] = useState(() => new URLSearchParams(location.hash.slice(1)).get('storm'))
-  const storm = p.rows.find(row => row.r.id === stormId)
+  const storm = useMemo(() => coordinates(stormId) ?? p.catalog.find(row => row.r.id === stormId)?.r, [stormId, p.catalog])
+  const [picking, setPicking] = useState(false)
+  const [position, setPosition] = useState('')
+  const pickPoint = useRef<((lat: number, lon: number) => void) | null>(null)
   useEffect(() => {
     const sync = () => setStormId(new URLSearchParams(location.hash.slice(1)).get('storm'))
     window.addEventListener('hashchange', sync)
@@ -115,25 +119,18 @@ export default function MapView(p: MapViewProps) {
     if (free && next !== 'none') return ask('layers')
     if (next === overlay) return
     setNote(''); setRun(null); setLegendScale(null); setPlaying(false); setStep(0); setOverlay(next)
-    if ((next === 'hrrr' || next === 'snowfall_water_equivalent') && hasHours) setBubbles('hourly')
+    if ((next === 'hrrr' || next === 'ifs' || next === 'snowfall_water_equivalent') && hasHours) setBubbles('hourly')
     else if (bubbles === 'hourly') setBubbles('total')
   }
-  function openStorm(id?: string) {
+  function openStorm(id: string) {
     if (free) return ask('layers')
-    const map = mapRef.current
-    const bounds = map?.getBounds()
-    const within = bounds ? p.rows.filter(row => bounds.contains([row.r.lo, row.r.la])) : []
-    const best = (within.length ? within : p.rows).reduce<Row | undefined>((peak, row) => {
-      const snow = valueOf(row, 'w3', p.level)
-      return !peak || (snow ?? -1) > (valueOf(peak, 'w3', p.level) ?? -1) ? row : peak
-    }, undefined)
-    const selected = p.rows.find(row => row.r.id === id) ?? best
-    if (!selected) return
+    setPicking(false)
     setPlaying(false)
     const params = new URLSearchParams(location.hash.startsWith('#map=') ? location.hash.slice(1) : 'map=')
-    params.set('storm', selected.r.id)
+    params.set('storm', id)
     location.hash = params.toString()
   }
+  pickPoint.current = picking ? (lat, lon) => openStorm(`${lat.toFixed(5)},${lon.toFixed(5)}`) : null
   function closeStorm() {
     const params = new URLSearchParams(location.hash.slice(1))
     params.delete('storm')
@@ -202,7 +199,12 @@ export default function MapView(p: MapViewProps) {
         paint: { 'text-color': INK[theme], 'text-halo-color': SURFACE[theme], 'text-halo-width': 1.4 },
       })
 
+      map.on('click', event => {
+        const point = event.lngLat.wrap()
+        pickPoint.current?.(point.lat, point.lng)
+      })
       map.on('click', 'resort-hit', (e: MapLayerMouseEvent) => {
+        if (pickPoint.current) return
         const f = e.features?.[0]
         if (!f || f.geometry.type !== 'Point') return
         const props = f.properties as { id: string; n: string; label: string; where: string }
@@ -401,8 +403,20 @@ export default function MapView(p: MapViewProps) {
         {popup && createPortal(<><div className="pop-value">{features.find(feature => feature.properties.id === popup.id)?.properties.label}</div>
           {popupBoard ? <RunReport compact board={popupBoard} data={daily} /> : <span className="muted">Today's run count unavailable</span>}
           <button className="pop-btn" onClick={() => openStorm(popup.id)}>3D storm here</button></>, popup.node)}
-        {storm && !free && createPortal(<StormView key={storm.r.id} resort={storm.r} rows={p.rows} units={p.units} close={closeStorm} />, document.body)}
-        {visibleBoards.length > 0 && <details className="map-panel map-reports">
+        {storm && !free && createPortal(<StormView key={stormId} resort={storm} rows={p.catalog} units={p.units} close={closeStorm} />, document.body)}
+        {picking && <form className="map-panel storm-pick" onSubmit={event => {
+          event.preventDefault()
+          if (coordinates(position)) openStorm(position.trim())
+        }}>
+          <strong>Tap anywhere on the map</strong>
+          <button type="button" className="ghost-btn" onClick={() => {
+            const point = mapRef.current?.getCenter().wrap()
+            if (point) pickPoint.current?.(point.lat, point.lng)
+          }}>Map center</button>
+          <input aria-label="Latitude, longitude" placeholder="Latitude, longitude" value={position} onChange={event => setPosition(event.target.value)} />
+          <button type="submit" className="ghost-btn" disabled={!coordinates(position)}>Go</button>
+        </form>}
+        {!picking && visibleBoards.length > 0 && <details className="map-panel map-reports">
           <summary>Run reports · Today</summary>
           <p className="muted">Named runs marked open, by resort local date. Partial openings and holds are separate.</p>
           {visibleBoards.map(board => <details key={board.ids[0]}>
@@ -431,7 +445,7 @@ export default function MapView(p: MapViewProps) {
               {MODEL_LAYERS.map((l) => <option key={l.id} value={l.id}>{l.label}, forecast{free ? ' (Pro)' : ''}</option>)}
             </select>
           </div>
-          <button className="storm-launch" disabled={!p.rows.length} onClick={() => openStorm(popup?.id)} title="Selected mountain or highest 3-day forecast in view">3D storm</button>
+          <button className="storm-launch" aria-pressed={picking} onClick={() => free ? ask('layers') : setPicking(!picking)}>{picking ? 'Cancel' : '3D storm'}</button>
         </div>
 
         {(note || (modelLayer && !run)) && <div className="map-panel field-note" role="status">{note || 'Loading model…'}</div>}

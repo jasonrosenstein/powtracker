@@ -42,6 +42,12 @@ function State({ state, text }: { state: OpenState; text?: string }) {
   return <span className={`state is-${state}`}><i aria-hidden="true" />{text ?? STATE_WORD[state]}</span>
 }
 
+function reportedOpen(items: readonly { state: OpenState }[]) {
+  const { open, total } = tally(items)
+  if (!total || (!open && items.some(item => item.state !== 'closed'))) return 'Unknown'
+  return `${open} of ${total}`
+}
+
 const clock = (hour: number) => (hour === 0 ? '12 AM' : hour === 12 ? '12 PM' : hour < 12 ? `${hour} AM` : `${hour - 12} PM`)
 
 export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: boolean }) {
@@ -75,7 +81,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
   // The resort's status for each mapped run and lift: by sign number where both sides have one
   // (how European resorts name runs), otherwise by a name both sources would agree on.
   const matched = useMemo(() => {
-    if (!status || !map) return null
+    if (!status || !map || runBoard) return null
     const byNumber = new Map<string, LiveTrail | null>()
     const byName = new Map<string, LiveTrail>()
     for (const t of status.trails) {
@@ -91,7 +97,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
     const identifiable = map.runs.filter((run) => run.name || run.ref).length
     // Only mark operating status on the map when enough runs can be matched.
     return { runs, lifts, usable: identifiable > 0 && runs.filter(Boolean).length / identifiable >= 0.4 }
-  }, [status, map])
+  }, [status, map, runBoard])
   const runState = useCallback((i: number) => matched?.runs[i]?.state, [matched])
   const liftState = useCallback((i: number) => matched?.lifts[i]?.state, [matched])
   const runNote = useCallback((i: number) => { const t = matched?.runs[i]; return t ? `${t.statusText}${t.groomed ? ', groomed' : ''} (resort report)` : matched?.usable ? 'No matching status in the resort report' : '' }, [matched])
@@ -124,8 +130,6 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
   const now = weather.status === 'ready' ? weather.data.hours[0] : null
   const peakGust = weather.status === 'ready' ? Math.max(0, ...weather.data.hours.slice(0, 12).map((h) => h.gust ?? 0)) : 0
   const advice = windAdvice(peakGust)
-  const lifts = status ? tally(status.lifts) : null
-  const trailTally = status ? tally(status.trails) : null
   const shownTrails = (list: LiveTrail[]) => (openOnly ? list.filter((t) => t.state === 'open') : list)
   const groomed = status ? status.trails.filter((t) => t.groomed).length : 0
 
@@ -134,15 +138,16 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
       {/* Is it open, and if not, when? --------------------------------------------------------- */}
       {feed && live.status === 'loading' && <p className="status">Checking the resort's live status…</p>}
       {feed && live.status === 'error' && <p className="status is-error">The resort's live status could not be read just now ({live.message}).</p>}
-      {status && lifts && trailTally && (
+      {runBoard && <DailyRuns key={r.id} board={runBoard} live={status?.namedBoard} operating={status?.operating} groomed={groomed} />}
+      {status && !runBoard && (
         <section className="chart-card live">
           <header>
-            <h3>{feed?.provider === 'intermaps' ? (lifts.open ? 'Lifts reporting open' : 'No lifts reporting open') : `Resort status: ${status.operating}`}</h3>
+            <h3>Trails and lifts · Operator report</h3>
             <p>{status.updated ? `Resort report updated ${fmtAgo(status.updated)}.` : 'The resort does not give an update time.'} Checked at {fetched?.checked.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}. Refreshes every five minutes while this tab is active.</p>
           </header>
           <div className="live-tiles">
-            <div><strong className="num">{lifts.open}<small> of {lifts.total}</small></strong><span>lifts open</span></div>
-            {!runBoard && <div><strong className="num">{trailTally.open}<small> of {trailTally.total}</small></strong><span>trails open</span></div>}
+            <div><strong className="num">{reportedOpen(status.lifts)}</strong><span>lifts open</span></div>
+            <div><strong className="num">{reportedOpen(status.trails)}</strong><span>trails open</span></div>
             {groomed > 0 && <div><strong className="num">{groomed}</strong><span>groomed</span></div>}
           </div>
           {opening && status.operating !== 'Open' && <p className="notice"><b>{opening.text}</b> {opening.detail} <a href={opening.source} target="_blank" rel="noreferrer">Source</a></p>}
@@ -150,7 +155,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
         </section>
       )}
       {board && <BearValleyBoard />}
-      {!feed && !board && (
+      {!feed && !board && !runBoard && (
         <section className="chart-card live">
           <header>
             <h3>{opening ? opening.text : 'Current operating status unavailable'}</h3>
@@ -163,7 +168,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
         </section>
       )}
 
-      {runBoard && <DailyRuns key={r.id} board={runBoard} live={status?.namedBoard} />}
+      {runBoard && status?.alert && <p className="notice">{status.alert}</p>}
 
       {/* Trail map --------------------------------------------------------------------------- */}
       <section className="chart-card trail-card">
@@ -171,7 +176,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
           <h3>Trail map</h3>
           <p>
             {map ? `${fmtDistance(totalKm * 1000, units)} of runs and ${map.lifts.length} lifts, as mapped in OpenStreetMap. Tap a run or lift for its length and drop.` : 'Runs and lifts as mapped in OpenStreetMap.'}
-            {map && ' Run colour shows difficulty, not whether the run is open.'}{status && !mapLive && ' Operating status is in the lists below.'}
+            {map && ' Run colour shows difficulty, not whether the run is open.'}{status && !mapLive && !runBoard && ' Operating status is in the lists below.'}
           </p>
         </header>
         {trails.status === 'loading' && <p className="status">Loading the trail map…</p>}
@@ -241,11 +246,11 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
       </section>
 
       {/* Lifts ------------------------------------------------------------------------------- */}
-      {(status || map) && (
+      {(!runBoard || !status) && (status || map) && (
         <section className="chart-card">
           <header>
             <h3>Lifts</h3>
-            <p>{status && lifts ? `${lifts.open} of ${lifts.total} open, as the resort reports.` : 'Every lift mapped on the mountain.'}</p>
+            <p>{status ? 'Individual lift reports from the operator.' : 'Mapped lifts · not operating status.'}</p>
           </header>
           <ul className="rows">
             {status
@@ -266,18 +271,18 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
       )}
 
       {/* Trails ------------------------------------------------------------------------------ */}
-      {!runBoard && status && trailTally && status.trails.length > 0 ? (
+      {!runBoard && status && status.trails.length > 0 ? (
         <section className="chart-card">
           <header>
             <h3>Trails</h3>
-            <p>{trailTally.open} of {trailTally.total} open, as the resort reports.</p>
+            <p>Individual trail reports from the operator.</p>
           </header>
           <label className="check"><input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} /> Show open trails only</label>
           {RATINGS.filter(([rating]) => status.trails.some((t) => t.rating === rating)).map(([rating, color]) => {
             const all = status.trails.filter((t) => t.rating === rating)
             return (
               <details key={rating} className="group" open={openOnly}>
-                <summary><DifficultyMark color={color} shape={r.rc === 'n' ? (NA_SHAPE[rating] ?? 'circle') : rating === 'Ski route' ? 'diamond' : 'circle'} /><b>{rating}</b><span className="num">{all.filter((t) => t.state === 'open').length} of {all.length} open</span></summary>
+                <summary><DifficultyMark color={color} shape={r.rc === 'n' ? (NA_SHAPE[rating] ?? 'circle') : rating === 'Ski route' ? 'diamond' : 'circle'} /><b>{rating}</b><span className="num">Open: {reportedOpen(all)}</span></summary>
                 <ul className="rows">
                   {shownTrails(all).map((t, i) => (
                     <li key={i}>
@@ -285,7 +290,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
                       <State state={t.state} text={t.statusText} />
                     </li>
                   ))}
-                  {shownTrails(all).length === 0 && <li className="muted">None open.</li>}
+                  {shownTrails(all).length === 0 && <li className="muted">None confirmed open.</li>}
                 </ul>
               </details>
             )

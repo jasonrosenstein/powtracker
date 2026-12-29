@@ -1,5 +1,8 @@
 .map-shell .map-panel.layers { grid-template-columns: auto minmax(0, 1fr) auto; }
 .storm-launch { border: none; border-radius: 10px; background: linear-gradient(115deg,#204c8d,#522881); color: white; font-weight: 750; min-height: 40px; padding: 0 14px; }
+.map-shell .storm-pick { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; gap: 6px; top: 100px; left: 10px; max-width: calc(100% - 20px); z-index: 5; }
+.storm-pick input { padding: 8px; font-size: 16px; min-width: 0; border-radius: 9px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); }
+.map-shell:has(.storm-pick) .maplibregl-canvas { cursor: crosshair; }
 .timeline .when small { display: block; color: var(--ink-2); }
 .field-note { top: 100px; right: 52px; max-width: 54%; }
 .storm { position: fixed; inset: 0; z-index: 100; background: radial-gradient(ellipse at 53% 54%,#263e5c,#0a1427 67%,#050e1b); color: #f7fbff; display: grid; grid-template-rows: auto minmax(240px,1fr) auto; padding: max(14px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); overflow: auto; overscroll-behavior: contain; color-scheme: dark; }
@@ -10,19 +13,24 @@ body:has(.storm) { overflow: hidden; }
 .storm button:disabled { opacity: 0.5; }
 .storm button[aria-pressed='true'], .storm button:hover:not(:disabled) { background: #9ae5ff; color: #062345; }
 .storm .storm-close { margin-left: auto; }
-.storm-stage { position: relative; overflow: hidden; }
+.storm-stage { position: relative; overflow: hidden; background: #06101d; margin-block: 8px; border-radius: 14px; }
+.storm-stage::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse, transparent 44%, #0109148c 94%), linear-gradient(0deg,#030c1c 0%,transparent 22%); }
 .storm-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .storm-stage canvas:active { cursor: grabbing; }
 .storm-readout, .storm-key { position: absolute; pointer-events: none; z-index: 1; padding: 12px; background: #081221c9; border-radius: 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.storm-readout { left: 0; top: 12px; max-width: 66%; }
+.storm-readout { left: 1%; top: 2%; max-width: 66%; background: none; text-shadow: 0 1px 9px #020b16; text-transform: uppercase; font-weight: 750; letter-spacing: .07em; }
 .storm-readout strong { font-size: 14px; color: #a0f9ff; text-transform: uppercase; letter-spacing: .09em; }
-.storm-readout b { font-size: clamp(34px,6vw,78px); letter-spacing: -.055em; line-height: 1.15; }
-.storm-camera { position: absolute; top: 12px; right: 0; display: grid; gap: 5px; }
+.storm-readout b { font-size: clamp(38px,7.4vw,100px); letter-spacing: -.055em; line-height: 1.15; font-weight: 950; }
+.storm-readout div { font-size: clamp(18px,3vw,34px); font-weight: 900; color: #fff; }
+.storm-date { position: absolute; bottom: 14px; left: 2%; color: white; font-size: clamp(20px,4vw,48px); text-transform: uppercase; font-weight: 950; line-height: 1; z-index: 1; pointer-events: none; }
+.storm-date strong { display: block; color: #99faff; font-size: 13px; letter-spacing: .12em; margin-bottom: 6px; }
+.storm-camera { position: absolute; top: 12px; right: 10px; display: grid; gap: 5px; z-index: 1; }
+.storm-camera span { font-size: 12px; }
 .storm-camera button { font-size: 20px; }
 .storm-empty { position: absolute; inset: 40% 60px auto 10%; text-align: center; }
-.storm-key { right: 0; bottom: 8px; width: min(100%,380px); }
+.storm-key { right: 1%; bottom: 4px; width: min(62%,520px); background: transparent; font-weight: 700; }
 .storm-key div { display: flex; margin-top: 5px; }
-.storm-key span { flex: 1; text-align: center; border-top: 9px solid; padding-top: 4px; font-size: 11px; }
+.storm-key span { flex: 1 1 0; min-width: 0; white-space: nowrap; border-top: 14px solid; padding-top: 4px; font-size: 11px; }
 .storm-footer { width: min(100%,1000px); min-width: 0; margin: auto; display: grid; gap: 8px; }
 .storm-footer input { flex: 1; min-width: 0; accent-color: #94ebff; height: 38px; }
 .storm-footer small, .storm-status { font-size: 12px; color: #bbcee3; }
@@ -30,6 +38,14 @@ body:has(.storm) { overflow: hidden; }
 .storm-status strong { color: white; font-size: 15px; }
 .storm-status button { min-height: 32px; font-size: 12px; }
 @media (max-width: 700px) {
+  .map-shell .storm-pick { top: 112px; }
+  .storm-tools { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 4px; }
+  .storm-tools .storm-close { grid-area: 1/3/3/4; }
+  .storm-tools select { width: 100%; max-width: none; }
+  .storm-key { width: 71%; font-size: 10px; padding: 4px; }
+  .storm-key span { font-size: 9px; }
+  .storm-date strong { font-size: 9px; }
+  .storm-camera { gap: 3px; top: 5px; right: 4px; }
   .map-shell .map-panel.layers { grid-template-columns: minmax(0,1fr) auto; padding: 7px; gap: 5px; }
   .map-shell .layers .control:first-child { grid-column: 1/-1; }
   .map-shell .layers .cap { display: none; }
@@ -46,4 +62,7 @@ body:has(.storm) { overflow: hidden; }
   .storm-readout strong { font-size: 12px; }
   .storm-footer small { font-size: 11px; }
   .storm-status strong { font-size: 13px; }
+}
+@media (max-height: 540px) {
+  .storm-camera { grid-template-columns: auto auto; }
 }

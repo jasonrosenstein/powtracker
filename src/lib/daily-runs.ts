@@ -6,12 +6,14 @@ export interface NamedRun {
   area: string
   label: string
   note: string
+  detail?: string
 }
 
 export interface DailyBoard {
   checked: string
   stamp: string | null
   runs: NamedRun[] | null
+  lifts?: NamedRun[] | null
   serviceDate?: string
 }
 
@@ -24,9 +26,9 @@ export type Category = keyof typeof categories
 export function category(run: Pick<NamedRun, 'label' | 'note'>): Category {
   const label = run.label.trim().toLowerCase()
   const note = run.note.toLowerCase()
-  if (/^closed(?: \(opens tomorrow\)| - race \/ event in-progress)?$/.test(label)) return 'closed'
-  if (/^(?:delayed|hold|on hold|wind hold|weather hold)$/.test(label)) return 'hold'
-  if (/^(?:scheduled|in preparation|preparation)$/.test(label)) return 'scheduled'
+  if (/^(?:wind closure|closed(?: for season| \(opens tomorrow\)| - race \/ event in-progress)?)$/.test(label)) return 'closed'
+  if (/^(?:delayed|hold|on[ -]?hold|wind hold|weather hold|standby)$/.test(label)) return 'hold'
+  if (/^(?:scheduled|expected|in preparation|preparation)$/.test(label)) return 'scheduled'
   if (label === 'open' && /\b(closed|not open)\b/.test(note)) return 'unknown'
   if (label === 'open' && /\b(delay(?:ed)?|hold)\b/.test(note)) return 'hold'
   if (label === 'open' && /\b(scheduled|opens tomorrow|in preparation)\b/.test(note)) return 'scheduled'
@@ -59,7 +61,8 @@ export function distinctRuns(rows: unknown): NamedRun[] | null {
   for (const row of rows) {
     if (!row || ![row.id, row.name, row.area, row.label, row.note].every(value => typeof value === 'string') || !row.id.trim() || !row.name.trim()) return null
     const { id, name, area, label, note } = row
-    const run = { id, name, area, label, note }
+    const run: NamedRun = { id, name, area, label, note }
+    if (typeof row.detail === 'string' && row.detail) run.detail = row.detail
     const previous = distinct.get(id)
     if (previous && JSON.stringify(previous) !== JSON.stringify(run)) return null
     distinct.set(id, run)
@@ -77,33 +80,38 @@ export function readSnapshot(value: unknown): Map<string, DailyBoard> {
     const report = (boards as Record<string, DailyBoard>)[key]
     if (!Number.isFinite(instant(report?.checked))) continue
     result.set(key, { checked: report.checked, stamp: Number.isFinite(instant(report.stamp)) ? report.stamp : null,
-      serviceDate: report.serviceDate, runs: distinctRuns(report.runs) })
+      serviceDate: report.serviceDate, runs: distinctRuns(report.runs), lifts: distinctRuns(report.lifts) })
   }
   return result
 }
 
-export function currentReport(board: Board, report: DailyBoard | undefined, now: number) {
-  if (!report?.runs?.length || !report.stamp) return null
+export type Inventory = 'runs' | 'lifts'
+
+export function currentReport(board: Board, report: DailyBoard | undefined, now: number, inventory: Inventory = 'runs') {
+  const runs = report?.[inventory]
+  if (!runs?.length || !report?.stamp) return null
   const checked = instant(report.checked), stamp = instant(report.stamp)
   if (!(stamp <= checked && checked <= now)) return null
   const day = localDay(now, board.zone)
   if (localDay(checked, board.zone) !== day || localDay(stamp, board.zone) !== day) return null
   if (report.serviceDate !== undefined && report.serviceDate !== day) return null
   const counts = { open: 0, noted: 0, partial: 0, hold: 0, scheduled: 0, closed: 0, unknown: 0 }
-  for (const run of report.runs) counts[category(run)]++
-  const total = report.runs.length
+  for (const run of runs) counts[category(run)]++
+  const total = runs.length
   const marked = counts.open + counts.noted
   const ratio = marked || counts.closed === total ? `${marked}/${total}` : null
   const scope = board.scope ? `${board.scope} · ` : ''
   const label = ratio ? `${scope}${ratio} marked open${counts.noted ? ` (${counts.noted} with notes)` : ''}` : ''
-  const headline = ratio ? `${marked} of ${total} named runs marked open` : `${total} named runs · No confirmed open count`
-  return { runs: report.runs, counts, label, headline: scope + headline, stamp: report.stamp, checked: report.checked }
+  const headline = ratio ? `${marked} of ${total} named ${inventory} marked open` : `${total} named ${inventory} · No confirmed open count`
+  return { runs, counts, label, headline: scope + headline, stamp: report.stamp, checked: report.checked }
 }
 
 export function latestBoard(board: Board, saved: DailyBoard | undefined, live: DailyBoard | undefined, now: number) {
-  if (!live || !currentReport(board, live, now)) return saved
-  if (!saved || !currentReport(board, saved, now)) return live
+  if (!live || !(currentReport(board, live, now) || currentReport(board, live, now, 'lifts'))) return saved
+  if (!saved || !(currentReport(board, saved, now) || currentReport(board, saved, now, 'lifts'))) return live
   const difference = instant(live.stamp) - instant(saved.stamp)
-  if (difference === 0 && JSON.stringify(live.runs) !== JSON.stringify(saved.runs)) return { ...live, runs: null }
+  if (difference === 0) return { ...live,
+    runs: JSON.stringify(live.runs) === JSON.stringify(saved.runs) ? live.runs : null,
+    lifts: JSON.stringify(live.lifts) === JSON.stringify(saved.lifts) ? live.lifts : null }
   return difference >= 0 ? live : saved
 }

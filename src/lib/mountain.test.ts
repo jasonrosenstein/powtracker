@@ -91,7 +91,7 @@ describe('liftKey', () => {
 })
 
 describe('live status', () => {
-  it('reduces the resort wording to four states', () => {
+  it('does not treat missing or restricted lift labels as open or closed', () => {
     expect(openState('Open')).toBe('open')
     expect(openState('Closed for Season')).toBe('closed')
     expect(openState('On Hold')).toBe('hold')
@@ -100,7 +100,11 @@ describe('live status', () => {
     expect(openState('in_preparation')).toBe('scheduled')
     expect(openState('closed_outoforder')).toBe('closed')
     expect(openState('unknown')).toBe('unknown')
-    expect(openState('something new')).toBe('closed')
+    expect(openState('something new')).toBe('unknown')
+    expect(openState('Open Ski & Ride School Only')).toBe('unknown')
+    expect(openState('Wind Closure')).toBe('closed')
+    expect(parseFeed({ MountainAreas: [{ Lifts: [{ Name: 'Lift A' }] }] }).lifts[0].state).toBe('unknown')
+    expect(parseIntermaps({}, 'missing').operating).toBe('Unknown')
   })
   it('reads an Alpine feed: lifts, numbered pistes and ski routes', () => {
     const s = parseIntermaps(

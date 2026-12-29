@@ -16,6 +16,32 @@ const html = (trails: unknown[], resort = 18) => `<script>FR.TerrainStatusFeed =
 })};\n</script>`
 
 describe('daily operator boards', () => {
+  it('keeps a lift-only board without claiming a trail count', () => {
+    const parsed = parseRuns(snowshoe, JSON.stringify({ Name: 'Snowshoe', LastUpdate: report.stamp,
+      MountainAreas: [{ Lifts: [{ Id: 10, Name: 'Chair', Status: 'Open' }] }] }))
+    const latest = latestBoard(snowshoe, undefined, { ...parsed, checked: report.checked }, now)
+    expect(currentReport(snowshoe, latest, now)).toBeNull()
+    expect(currentReport(snowshoe, latest, now, 'lifts')?.label).toBe('1/1 marked open')
+  })
+  it('reads the textual lift board, not numeric codes, and expires its hours locally', () => {
+    const body = { IsSuccessful: true, Date: '2026-12-28T11:47:00.000000-07:00', ResortId: 18,
+      GroomingAreas: [{ Name: 'East', Trails: [trail] }], Lifts: [{ Id: 9, Name: 'Chair', Mountain: 'East', Status: 'Scheduled', OpenTime: '08:30', CloseTime: '16:00' }] }
+    const parsed = parseRuns(stowe, html([trail]) + `FR.TerrainStatusFeed = ${JSON.stringify(body)};\n`)
+    expect(parsed.lifts?.[0]).toMatchObject({ area: 'East', label: 'Scheduled', detail: '08:30 – 16:00' })
+    const saved = { ...parsed, checked: report.checked }
+    expect(currentReport(stowe, saved, now, 'lifts')?.label).toBe('')
+    expect(currentReport(stowe, saved, now + 86400000, 'lifts')).toBeNull()
+  })
+  it('separates lift and trail counts, holds, restrictions and unknowns', () => {
+    const labels = ['Open', 'Expected', 'Open Ski & Ride School Only', 'OnHold', 'Wind Closure', 'Anticipated Weather Impact', '']
+    const parsed = parseRuns(snowshoe, JSON.stringify({ Name: 'Snowshoe', LastUpdate: report.stamp, MountainAreas: [{
+      Trails: [{ Id: 1, Name: 'Trail', Status: 'Closed' }], Lifts: labels.map((Status, Id) => ({ Status, Id, Name: `Lift ${Id}` })),
+    }] }))
+    const saved = readSnapshot({ version: 1, boards: { '1facaf3d': { ...parsed, checked: report.checked } } }).get('1facaf3d')
+    expect(currentReport(snowshoe, saved, now, 'lifts')).toMatchObject({ label: '1/7 marked open', counts: { open: 1, partial: 1, hold: 1, scheduled: 1, closed: 1, unknown: 2 } })
+    expect(currentReport(snowshoe, saved, now)?.label).toBe('0/1 marked open')
+    expect(currentReport(snowshoe, report, now, 'lifts')).toBeNull()
+  })
   it('identifies Canadian boards and distinguishes downhill skiing from touring and race restrictions', () => {
     const blue = boardByResort.get('c5f70b63')!
     const feed = { Name: 'Blue', LastUpdate: report.stamp, MountainAreas: [
