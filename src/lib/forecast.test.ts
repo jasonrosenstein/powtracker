@@ -69,10 +69,18 @@ describe('summarise', () => {
     const h = parseHourly(location({ a: { precip: () => 1, temp: () => -2 } }), ['a'])
     const f = summarise(h, 2000, 2000, NOW, ['a'])
     expect(f.w[1]).toEqual([72, 168, 336])
+    expect(f.hourlyCm?.[1]).toEqual(new Array(72).fill(1))
     expect(f.d[1]).toEqual(new Array(14).fill(24))
     expect(f.p[1]).toEqual([24, 72])
     expect(f.n).toEqual([1, 1, 1])
     expect(f.mm).toEqual([[72, 168, 336]])
+  })
+  it('keeps the first future hour at each elevation without inventing missing snow', () => {
+    const start = nowIndex(parseHourly(location({})), NOW)
+    const hourly = parseHourly(location({ a: { precip: index => index === start + 1 ? 10 : null, temp: () => 1 } }), ['a'])
+    const result = summarise(hourly, 1500, 2500, NOW, ['a'])
+    expect(result.hourlyCm?.map(series => series[0])).toEqual([0, 3, 10.21])
+    expect(result.hourlyCm?.[2][1]).toBeNull()
   })
   it('leaves a window empty when no model reaches its end', () => {
     const h = parseHourly(location({ a: { precip: (i) => (i < 300 ? 1 : null), temp: (i) => (i < 300 ? -2 : null) } }), ['a'])

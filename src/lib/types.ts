@@ -66,6 +66,7 @@ export interface ResortsFile {
 export interface ResortForecast {
   /** UTC seconds at the start of the first hourly interval included in w. Absent in older snapshots. */
   startSec?: number
+  hourlyCm?: (number | null)[][]
   /** Consensus (multi-model mean) snowfall, [level][window]. Null when no model covers it. */
   w: (number | null)[][]
   /** Lowest and highest model, [level][window]. */

@@ -16,12 +16,12 @@ import { allowedLevel, FREE_DAYS, levelNeeds, type Feature, type Plan } from '..
 import { modelSpread } from '../lib/snow.ts'
 import type { Observation, PassDef } from '../lib/types.ts'
 import { fmtElev, fmtSnow, fmtSnowNum, fmtSnowRange, snowUnit, type Units } from '../lib/units.ts'
-import { Segmented } from './Controls.tsx'
+import { Segmented, useDialogFocus } from './Controls.tsx'
 import { ConfidenceBars, IconBack, IconLock, IconShare } from './icons.tsx'
 import { Mountain } from './Mountain.tsx'
 import { ResortReport } from './ResortReport.tsx'
 import { SnowHistory } from './SnowHistory.tsx'
-import { SaveButton, SeasonTag } from './Rankings.tsx'
+import { SaveButton, SeasonTag, SnowTrack } from './Rankings.tsx'
 
 const WINDOW_OF: Partial<Record<Metric, number>> = { w3: 0, w7: 1, w14: 2 }
 
@@ -81,6 +81,7 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
   const [attempt, setAttempt] = useState(0)
   const wind = useAsync(signal => free || tab !== 'snow' ? Promise.resolve(null) : fetchDailyWind(r, signal), [r, free, tab, attempt])
   const panel = useRef<HTMLDivElement>(null)
+  useDialogFocus(panel)
 
   useEffect(() => {
     if (free) {
@@ -97,13 +98,11 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
     return () => ctl.abort()
   }, [r, attempt, free])
 
-  // Modal behaviour: Escape closes, the page behind does not scroll, focus starts in the panel.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     document.addEventListener('keydown', onKey)
     const overflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    panel.current?.focus()
     return () => {
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = overflow
@@ -151,6 +150,7 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
     return { ...t, conf: rateSpread(modelSpread(t.byModel, view ? t.mean : (f?.w[1][wi] ?? null)), wi === 2) }
   })
   const past = view ? view.past : [f?.p[li][0] ?? null, f?.p[li][1] ?? null]
+  const trackMax = Math.max(0, ...totals.flatMap((t, wi) => (free && wi > 0 ? [] : [t.mean ?? 0, t.hi ?? 0])))
   const days = view ? view.days : f ? snapshotDays(f.d0, f.d[li], f.rain?.[li]) : null
   const offsetSec = live?.h.utcOffsetSeconds ?? 0
   const levelLabel = `${LEVEL_LABELS[level].toLowerCase()} elevation`
@@ -161,7 +161,10 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
       <div className="detail" role="dialog" aria-modal="true" aria-label={`${r.n} snow forecast`} tabIndex={-1} ref={panel}>
         <div className="detail-bar">
           <button type="button" className="icon-btn is-round" aria-label="Back to the list" onClick={onClose}><IconBack /></button>
-          <h2>{r.n}</h2>
+          <div className="detail-title">
+            <h2>{r.n}</h2>
+            <p>{[r.rg, r.co].filter(Boolean).join(', ')}</p>
+          </div>
           <button type="button" className="star" aria-label={`Share the ${r.n} forecast`} onClick={share}><IconShare /></button>
           <SaveButton saved={saved} name={r.n} onToggle={onToggleSaved} />
         </div>
@@ -169,22 +172,25 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
 
         <div className="detail-body">
           <p className="detail-sub">
-            {[r.rg, r.co].filter(Boolean).join(', ')}
             {r.p.map((slug) => <span key={slug} className="tag">{passes.find((x) => x.slug === slug)?.label ?? slug}</span>)}
             <SeasonTag opening={row.op} />
             {r.w && <a href={r.w} target="_blank" rel="noreferrer">Resort site</a>}
           </p>
 
-          <Segmented
-            label="What to show for this mountain"
-            options={[{ id: 'snow', label: 'Snow forecast' }, { id: 'mountain', label: 'Mountain and trails' }, { id: 'history', label: 'Snow history' }]}
-            value={tab}
-            onChange={setTab}
-            grow
-          />
+          <div className="detail-tabs">
+            <Segmented
+              label="What to show for this mountain"
+              options={[{ id: 'snow', label: 'Snow forecast' }, { id: 'mountain', label: 'Mountain and trails' }, { id: 'history', label: 'Snow history' }]}
+              value={tab}
+              onChange={setTab}
+              grow
+            />
+          </div>
 
-          {tab !== 'history' && <ResortReport id={r.id} units={units} data={reports} />}
+          {tab === 'mountain' && <ResortReport id={r.id} units={units} data={reports} />}
           {tab === 'history' ? <SnowHistory resortId={r.id} units={units} initialWindow={win} initialLevel={li} /> : tab === 'mountain' ? <Mountain row={row} units={units} dark={dark} /> : <>
+          <section className="outlook" aria-label="Snowfall outlook">
+          {days && <p className="storyline">{stormLine(free ? days.slice(0, FREE_DAYS) : days, units)}</p>}
           <div className="hero" role="group" aria-label="Forecast period">
             {totals.map((t, wi) => free && wi > 0 ? (
               <button key={wi} type="button" className="hero-tile is-locked" aria-pressed={false} onClick={() => onAsk('outlook')}>
@@ -196,6 +202,7 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
               <button key={wi} type="button" className="hero-tile" aria-pressed={wi === win} onClick={() => setWin(wi)}>
                 <span className="t-label">Next {WINDOW_LABELS[wi]}</span>
                 <span className="t-value num">{fmtSnowNum(t.mean, units)}<small>{snowUnit(units)}</small></span>
+                <SnowTrack cm={t.mean} lo={t.n > 1 ? t.lo : null} hi={t.n > 1 ? t.hi : null} max={trackMax} />
                 {t.conf ? (
                   <span className="t-conf"><ConfidenceBars level={t.conf.level} /> {CONFIDENCE_LABEL[t.conf.level].replace(' confidence', '')}</span>
                 ) : (
@@ -205,8 +212,6 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
               </button>
             ))}
           </div>
-          {days && <p className="storyline">{stormLine(free ? days.slice(0, FREE_DAYS) : days, units)}</p>}
-
           <Segmented
             label="Elevation on the mountain"
             options={LEVELS.map((l) => ({ id: l, label: LEVEL_LABELS[l], sub: fmtElev(elevOf(l), units), locked: levelNeeds(plan, l) != null }))}
@@ -214,8 +219,11 @@ export function Detail({ row, obs, reports, passes, units, dark, metric, level: 
             onChange={setLevel}
             grow
           />
+          </section>
 
           {days && <DayStrip days={days} wind={wind.status === 'ready' ? wind.data : null} units={units} levelLabel={levelLabel} openDays={free ? FREE_DAYS : days.length} onLocked={() => onAsk('outlook')} />}
+
+          <ResortReport id={r.id} units={units} data={reports} />
 
           <section className="chart-card recent" aria-label="Nearby stations and model estimates">
             <header>

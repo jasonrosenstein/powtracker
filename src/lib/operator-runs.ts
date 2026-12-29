@@ -21,12 +21,13 @@ export function parseOperatorRuns(board: Board, value: unknown) {
     const date = /^\/Date\((\d+)\)\/$/.exec(text(doc.Date))
     stamp = date ? Number(date[1]) : NaN
   } else {
-    if (doc.Name !== board.name) throw Error('Unexpected resort name')
+    if (doc.Name !== (board.feedName ?? board.name)) throw Error('Unexpected resort name')
     stamp = instant(doc.LastUpdate)
   }
   const rows: NamedRun[] = []
   for (const part of array(board.domain ? doc.GroomingAreas : doc.MountainAreas)) {
     const area = object(part)
+    if (!board.domain && /^(Uphill Travel|Alpine Touring & Snowshoeing|Boundary Access Gates|Snowshoe Trails|Nordic)$/i.test(text(area.Name))) continue
     for (const item of array(area.Trails)) {
       const trail = object(item)
       if (!Number.isSafeInteger(trail.Id) || !text(trail.Name)) throw Error('Unidentified run')
@@ -35,7 +36,8 @@ export function parseOperatorRuns(board: Board, value: unknown) {
       const label = board.domain
         ? (trail.IsOpen === true ? 'Open' : trail.IsOpen === false ? 'Closed' : 'Not reported')
         : text(trail.Status) || 'Not reported'
-      const note = [trail.IsTrailWork === true && 'Trail work', text(trail.TrailInfo)].filter(Boolean).join(' · ')
+      const summary = text(trail.TrailSummary)
+      const note = [trail.IsTrailWork === true && 'Trail work', text(trail.TrailInfo), summary !== '--' && summary].filter(Boolean).join(' · ')
       rows.push({ id: String(trail.Id), name: text(trail.Name), area: text(area.Name), label, note })
     }
   }

@@ -1,7 +1,7 @@
 // Everything that scopes the rankings and the map: the snowfall period, the elevation, and the
 // filters. On a wide screen they sit inline above the table; on a phone the period stays pinned
 // and the rest fold into one row of chips that open a sheet.
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { METRICS, NO_FILTERS, SORTS, type Filters, type Metric, type Row, type SortKey } from '../lib/data.ts'
 import { LEVEL_LABELS, LEVELS, type Level } from '../lib/models.ts'
 import { levelNeeds, metricNeeds, passesNeed, sortNeeds, type Plan } from '../lib/plan.ts'
@@ -10,6 +10,41 @@ import type { PassDef } from '../lib/types.ts'
 import { fmtElev, type Units } from '../lib/units.ts'
 import { IconChevron, IconClose, IconLock } from './icons.tsx'
 import { usePlan } from './Plan.tsx'
+
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex="0"]'
+const canFocus = (el: HTMLElement) => {
+  const shut = el.closest('details:not([open])')
+  return el.getClientRects().length > 0 && (!shut || (el.tagName === 'SUMMARY' && el.parentElement === shut))
+}
+
+export function useDialogFocus(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    const opener = document.activeElement
+    dialog.focus({ preventScroll: true })
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return
+      const stops = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(canFocus)
+      if (stops.length === 0) return
+      const first = stops[0]
+      const last = stops[stops.length - 1]
+      const at = document.activeElement
+      if (e.shiftKey && (at === first || at === dialog)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && at === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    dialog.addEventListener('keydown', onKey)
+    return () => {
+      dialog.removeEventListener('keydown', onKey)
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [ref])
+}
 
 export function Segmented<T extends string>({ label, options, value, onChange, grow }: {
   label: string
@@ -79,6 +114,12 @@ const togglePass = (p: ControlState, slug: string) => {
 const regionsIn = (rows: readonly Row[]) => REGIONS.filter((region) => rows.some((row) => row.region === region))
 const sizeLabel = (v: number, units: Units) => (v === 0 ? 'Any size' : `${fmtElev(v, units)}+ vertical`)
 const levelOptions = (plan: Plan) => LEVELS.map((l) => ({ id: l, label: LEVEL_LABELS[l], locked: levelNeeds(plan, l) != null }))
+const isChanged = (p: ControlState) => p.filters.passes.length > 0 || p.filters.region !== '' || p.filters.minVert > 0 || p.level !== 'mid' || p.sort.key !== 'snow'
+const resetControls = (p: ControlState) => {
+  p.setFilters({ ...NO_FILTERS, query: p.filters.query })
+  p.setLevel('mid')
+  p.setSort({ key: 'snow', desc: true })
+}
 
 /** Wide screens: every control visible at once. */
 export function Controls(p: ControlState) {
@@ -114,9 +155,10 @@ export function Controls(p: ControlState) {
           <span className="cap">Units</span>
           <Segmented label="Units" options={[{ id: 'imperial', label: 'in / ft' }, { id: 'metric', label: 'cm / m' }]} value={p.units} onChange={p.setUnits} />
         </div>
+        {isChanged(p) && <button type="button" className="link-btn reset-btn" onClick={() => resetControls(p)}>Reset filters</button>}
       </div>
       {p.passes.length > 0 && (
-        <div className="control">
+        <div className="control pass-row">
           <span className="cap">Season pass</span>
           <div className="chips" role="group" aria-label="Season pass">
             <button type="button" className="chip" aria-pressed={p.filters.passes.length === 0} onClick={() => p.setFilters({ ...p.filters, passes: [] })}>All mountains</button>
@@ -135,7 +177,7 @@ export function Controls(p: ControlState) {
 export type SheetSection = 'level' | 'pass' | 'region' | 'size' | 'sort' | 'units'
 
 /** Phones: one row of chips, each naming its current choice and opening the sheet at its section. */
-export function FilterChips(p: ControlState & { onOpen: (section: SheetSection) => void }) {
+export function FilterChips(p: ControlState & { onOpen: (section: SheetSection) => void; extra?: ReactNode }) {
   const picked = p.passes.filter((pass) => p.filters.passes.includes(pass.slug))
   const passText = picked.length === 0 ? 'Any pass' : picked.length === 1 ? shortPass(picked[0].label) : `${shortPass(picked[0].label)} +${picked.length - 1}`
   const chips: { section: SheetSection; text: string; on: boolean }[] = [
@@ -145,22 +187,31 @@ export function FilterChips(p: ControlState & { onOpen: (section: SheetSection) 
     { section: 'sort', text: SORTS.find((s) => s.id === p.sort.key)!.label, on: p.sort.key !== 'snow' },
     { section: 'size', text: sizeLabel(p.filters.minVert, p.units), on: p.filters.minVert > 0 },
   ]
+  const chip = (c: (typeof chips)[number]) => (
+    <button key={c.section} type="button" className={c.on ? 'fchip is-on' : 'fchip'} aria-haspopup="dialog" onClick={() => p.onOpen(c.section)}>
+      {c.text} <IconChevron />
+    </button>
+  )
   return (
     <div className="chiprow" role="group" aria-label="Filters">
-      {chips.map((c) => (
-        <button key={c.section} type="button" className={c.on ? 'fchip is-on' : 'fchip'} onClick={() => p.onOpen(c.section)}>
-          {c.text} <IconChevron />
-        </button>
-      ))}
+      {chips.slice(0, 2).map(chip)}
+      {p.extra}
+      {chips.slice(2).map(chip)}
     </div>
   )
+}
+
+function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return <button type="button" className="choice" aria-pressed={on} onClick={onClick}>{children}</button>
 }
 
 /** The sheet behind the chips: every filter as large, labelled choices. */
 export function FilterSheet(p: ControlState & { section: SheetSection; onClose: () => void; count: number }) {
   const { plan } = usePlan()
   const passLocked = passesNeed(plan, ['any']) != null
+  const sheet = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  useDialogFocus(sheet)
   useEffect(() => {
     body.current?.querySelector(`[data-section="${p.section}"]`)?.scrollIntoView({ block: 'start' })
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && p.onClose()
@@ -174,22 +225,12 @@ export function FilterSheet(p: ControlState & { section: SheetSection; onClose: 
     // The sheet opens once per mount: later section changes do not happen.
   }, [])
 
-  const Choice = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) => (
-    <button type="button" className="choice" aria-pressed={on} onClick={onClick}>{children}</button>
-  )
-  const changed = p.filters.passes.length > 0 || p.filters.region !== '' || p.filters.minVert > 0 || p.level !== 'mid' || p.sort.key !== 'snow'
-  const reset = () => {
-    p.setFilters({ ...NO_FILTERS, query: p.filters.query })
-    p.setLevel('mid')
-    p.setSort({ key: 'snow', desc: true })
-  }
-
   return (
     <div className="scrim is-sheet" onClick={(e) => e.target === e.currentTarget && p.onClose()}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Filters">
+      <div className="sheet" role="dialog" aria-modal="true" aria-label="Filters" tabIndex={-1} ref={sheet}>
         <div className="sheet-head">
           <h2>Filters</h2>
-          {changed && <button type="button" className="link-btn" onClick={reset}>Reset</button>}
+          {isChanged(p) && <button type="button" className="link-btn" onClick={() => resetControls(p)}>Reset</button>}
           <button type="button" className="icon-btn is-round" aria-label="Close filters" onClick={p.onClose}><IconClose /></button>
         </div>
         <div className="sheet-body" ref={body}>

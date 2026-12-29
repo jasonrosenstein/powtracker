@@ -16,6 +16,24 @@ const html = (trails: unknown[], resort = 18) => `<script>FR.TerrainStatusFeed =
 })};\n</script>`
 
 describe('daily operator boards', () => {
+  it('identifies Canadian boards and distinguishes downhill skiing from touring and race restrictions', () => {
+    const blue = boardByResort.get('c5f70b63')!
+    const feed = { Name: 'Blue', LastUpdate: report.stamp, MountainAreas: [
+      { Name: 'Nordic', Trails: [{ Id: 91, Name: 'Loop', Status: 'Open' }] },
+      { Name: 'Uphill Travel', Trails: [{ Id: 92, Name: 'Climb', Status: 'Open' }] },
+      { Name: 'Downhill', Trails: [{ Id: 1, Name: 'A', Status: 'Open', TrailSummary: '--' },
+        { Id: 2, Name: 'B', Status: 'Open', TrailSummary: 'Race Training' },
+        { Id: 3, Name: 'C', Status: 'Closed - Race / Event In-Progress' }] },
+    ] }
+    const board = parseRuns(blue, JSON.stringify(feed))
+    expect(board.runs.map(category)).toEqual(['open', 'partial', 'closed'])
+    expect(board.runs[1].note).toBe('Race Training')
+    expect(() => parseRuns(blue, JSON.stringify({ ...feed, Name: 'Other' }))).toThrow()
+    const tahoe = boardByResort.get('fa7bea0b')!
+    expect(tahoe).toBe(boardByResort.get('86d9955c'))
+    expect(currentReport(tahoe, report, now)?.label).toBe('Palisades Tahoe combined · 1/1 marked open')
+  })
+
   it('counts only qualified board rows, not aliases or duplicate IDs', () => {
     expect(boardByResort.get('29d4f325')).toBe(boardByResort.get('856ac5fd'))
     expect(boardByResort.size).toBe(runBoards.flatMap(board => board.ids).length)

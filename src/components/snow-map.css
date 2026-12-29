@@ -1,0 +1,49 @@
+.map-shell .map-panel.layers { grid-template-columns: auto minmax(0, 1fr) auto; }
+.storm-launch { border: none; border-radius: 10px; background: linear-gradient(115deg,#204c8d,#522881); color: white; font-weight: 750; min-height: 40px; padding: 0 14px; }
+.timeline .when small { display: block; color: var(--ink-2); }
+.field-note { top: 100px; right: 52px; max-width: 54%; }
+.storm { position: fixed; inset: 0; z-index: 100; background: radial-gradient(ellipse at 53% 54%,#263e5c,#0a1427 67%,#050e1b); color: #f7fbff; display: grid; grid-template-rows: auto minmax(240px,1fr) auto; padding: max(14px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); overflow: auto; overscroll-behavior: contain; color-scheme: dark; }
+body:has(.storm) { overflow: hidden; }
+.storm-bar, .storm-status { display: flex; align-items: center; gap: 7px; }
+.storm :is(button,select) { display: grid; place-items: center; color: #edf6ff; background: #172942; border: 1px solid #375172; border-radius: 11px; font-weight: 650; font-size: 14px; min-height: 42px; min-width: 42px; padding: 0 12px; }
+.storm select { max-width: 210px; min-width: 0; }
+.storm button:disabled { opacity: 0.5; }
+.storm button[aria-pressed='true'], .storm button:hover:not(:disabled) { background: #9ae5ff; color: #062345; }
+.storm .storm-close { margin-left: auto; }
+.storm-stage { position: relative; overflow: hidden; }
+.storm-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.storm-stage canvas:active { cursor: grabbing; }
+.storm-readout, .storm-key { position: absolute; pointer-events: none; z-index: 1; padding: 12px; background: #081221c9; border-radius: 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.storm-readout { left: 0; top: 12px; max-width: 66%; }
+.storm-readout strong { font-size: 14px; color: #a0f9ff; text-transform: uppercase; letter-spacing: .09em; }
+.storm-readout b { font-size: clamp(34px,6vw,78px); letter-spacing: -.055em; line-height: 1.15; }
+.storm-camera { position: absolute; top: 12px; right: 0; display: grid; gap: 5px; }
+.storm-camera button { font-size: 20px; }
+.storm-empty { position: absolute; inset: 40% 60px auto 10%; text-align: center; }
+.storm-key { right: 0; bottom: 8px; width: min(100%,380px); }
+.storm-key div { display: flex; margin-top: 5px; }
+.storm-key span { flex: 1; text-align: center; border-top: 9px solid; padding-top: 4px; font-size: 11px; }
+.storm-footer { width: min(100%,1000px); min-width: 0; margin: auto; display: grid; gap: 8px; }
+.storm-footer input { flex: 1; min-width: 0; accent-color: #94ebff; height: 38px; }
+.storm-footer small, .storm-status { font-size: 12px; color: #bbcee3; }
+.storm-status { flex-wrap: wrap; justify-content: space-between; min-height: 32px; }
+.storm-status strong { color: white; font-size: 15px; }
+.storm-status button { min-height: 32px; font-size: 12px; }
+@media (max-width: 700px) {
+  .map-shell .map-panel.layers { grid-template-columns: minmax(0,1fr) auto; padding: 7px; gap: 5px; }
+  .map-shell .layers .control:first-child { grid-column: 1/-1; }
+  .map-shell .layers .cap { display: none; }
+  .map-shell .layers .seg button { flex: 1; }
+  .map-shell .map-reports { top: 112px; max-height: calc(100% - 124px); }
+  .map-shell .map-reports[open] { z-index: 5; }
+  .map-shell .field-note { top: 156px; left: 10px; right: auto; max-width: calc(100% - 20px); }
+  .map-shell .timeline .when { font-size: 11px; }
+  .map-shell .timeline .when small { font-size: 10px; }
+  .map-shell .legend-box { max-height: 45%; overflow: auto; }
+  .storm :is(button,select) { font-size: 12px; padding: 0 7px; }
+  .storm .storm-camera button { font-size: 18px; min-height: 36px; min-width: 36px; }
+  .storm-readout { padding: 8px; font-size: 11px; }
+  .storm-readout strong { font-size: 12px; }
+  .storm-footer small { font-size: 11px; }
+  .storm-status strong { font-size: 13px; }
+}

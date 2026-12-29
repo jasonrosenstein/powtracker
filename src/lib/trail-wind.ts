@@ -56,8 +56,8 @@ export function exposure(upwind: number, here: number, downwind: number): string
 // Read Mapzen Terrarium at zoom 12 (~15–30 m cells on most ski mountains). Only requested
 // when someone taps with Wind on. Do not treat a failed tile or transparent pixel as sea level.
 const cache = new Map<string, Promise<Uint8ClampedArray>>()
-async function pixels(x: number, y: number) {
-  const key = `12/${x}/${y}`
+async function pixels(x: number, y: number, zoom: number) {
+  const key = `${zoom}/${x}/${y}`
   let entry = cache.get(key)
   if (!entry) {
     entry = (async()=>{
@@ -76,9 +76,9 @@ async function pixels(x: number, y: number) {
   }
   return entry
 }
-async function elevation([lng,lat]: LonLat): Promise<number> {
-  const n=4096, x=((lng+180)/360*n+n)%n, y=(1-Math.asinh(Math.tan(lat*rad))/Math.PI)/2*n
-  const p=await pixels(Math.floor(x),Math.floor(y)), i=((Math.floor(y*256)%256)*256+Math.floor(x*256)%256)*4
+export async function terrainElevation([lng,lat]: LonLat, zoom: number): Promise<number> {
+  const n=2**zoom, x=((lng+180)/360*n+n)%n, y=(1-Math.asinh(Math.tan(lat*rad))/Math.PI)/2*n
+  const p=await pixels(Math.floor(x),Math.floor(y),zoom), i=((Math.floor(y*256)%256)*256+Math.floor(x*256)%256)*4
   if(p[i+3]!==255) throw Error('No terrain cell')
   return p[i]*256+p[i+1]+p[i+2]/256-32768
 }
@@ -87,7 +87,7 @@ export async function terrainWind(at: LonLat, line: LonLat[] | null, uphill: boo
   // Establish a lift's direction from its terminals, not the ground under the cable:
   // a chair can climb while crossing a ravine where the local ground drops away.
   const endsToSample = uphill && line && chord ? [line[0],line[line.length-1]] : chord ?? []
-  const [u,c,d,...ends]=await Promise.all([offset(at,from,120),at,offset(at,blowingTo(from),120),...endsToSample].map(elevation))
+  const [u,c,d,...ends]=await Promise.all([offset(at,from,120),at,offset(at,blowingTo(from),120),...endsToSample].map(point => terrainElevation(point, 12)))
   const travel=chord ? relativeWind(chord,ends[0],ends[1],uphill,from) : null
   return [exposure(u,c,d), ...(travel?[travel]:[])]
 }

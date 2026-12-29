@@ -1,6 +1,7 @@
 // The map: every mountain as a circle sized and shaded by snowfall, over an optional animated
 // weather layer (live radar, or a model field stepped through the forecast).
 import 'maplibre-gl/dist/maplibre-gl.css'
+import './snow-map.css'
 import { addProtocol, Map as MlMap, NavigationControl, Popup, setWorkerUrl, type AddProtocolAction, type GeoJSONSource, type MapLayerMouseEvent, type RasterTileSource } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -10,8 +11,10 @@ import { RunReport, useDailyRuns } from './DailyRuns.tsx'
 import { LEVEL_INDEX, METRICS, valueOf, type Metric, type Row } from '../lib/data.ts'
 import { LEVEL_LABELS, type Level } from '../lib/models.ts'
 import { snowClass, snowColor, snowRadius, snowScale } from '../lib/scale.ts'
-import { fmtSnow, fmtSnowNum, snowUnit, snowUnitName, type Units } from '../lib/units.ts'
-import { fetchModelRun, fetchRadar, MODEL_LAYERS, modelSourceUrl, radarTiles, SNOWFALL_SCALE, type ModelRun, type OverlayId, type RadarFrames } from '../lib/weather-layers.ts'
+import { fmtSnow, snowUnit, snowUnitName, snowValue, type Units } from '../lib/units.ts'
+import { fetchModelRun, fetchRadar, HRRR_DOMAIN, MODEL_LAYERS, modelSourceUrl, radarTiles, SNOWFALL_SCALE, type ModelRun, type OverlayId, type RadarFrames } from '../lib/weather-layers.ts'
+import { hourlyAt } from '../lib/storm.ts'
+import { StormView } from './StormView.tsx'
 import { Segmented } from './Controls.tsx'
 import { IconPause, IconPlay } from './icons.tsx'
 import { usePlan } from './Plan.tsx'
@@ -80,7 +83,14 @@ export default function MapView(p: MapViewProps) {
   const [popup, setPopup] = useState<{ id: string; node: HTMLElement } | null>(null)
   const popupBoard = popup && boardByResort.get(popup.id)
   const [ready, setReady] = useState(false)
-  const [bubbles, setBubbles] = useState<'total' | 'daily'>('total')
+  const [bubbles, setBubbles] = useState<'total' | 'daily' | 'hourly'>('total')
+  const [stormId, setStormId] = useState(() => new URLSearchParams(location.hash.slice(1)).get('storm'))
+  const storm = p.rows.find(row => row.r.id === stormId)
+  useEffect(() => {
+    const sync = () => setStormId(new URLSearchParams(location.hash.slice(1)).get('storm'))
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
   const [overlay, setOverlay] = useState<OverlayId>('none')
   const [step, setStep] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -98,6 +108,38 @@ export default function MapView(p: MapViewProps) {
 
   const theme = p.dark ? 'dark' : 'light'
   const modelLayer = MODEL_LAYERS.find((l) => l.id === overlay)
+  const variable = modelLayer?.variable ?? modelLayer?.id
+  const hasHours = useMemo(() => p.rows.some(row => row.f?.hourlyCm?.length), [p.rows])
+  const hourly = bubbles === 'hourly' && !!run && hasHours
+  function chooseOverlay(next: string) {
+    if (free && next !== 'none') return ask('layers')
+    if (next === overlay) return
+    setNote(''); setRun(null); setLegendScale(null); setPlaying(false); setStep(0); setOverlay(next)
+    if ((next === 'hrrr' || next === 'snowfall_water_equivalent') && hasHours) setBubbles('hourly')
+    else if (bubbles === 'hourly') setBubbles('total')
+  }
+  function openStorm(id?: string) {
+    if (free) return ask('layers')
+    const map = mapRef.current
+    const bounds = map?.getBounds()
+    const within = bounds ? p.rows.filter(row => bounds.contains([row.r.lo, row.r.la])) : []
+    const best = (within.length ? within : p.rows).reduce<Row | undefined>((peak, row) => {
+      const snow = valueOf(row, 'w3', p.level)
+      return !peak || (snow ?? -1) > (valueOf(peak, 'w3', p.level) ?? -1) ? row : peak
+    }, undefined)
+    const selected = p.rows.find(row => row.r.id === id) ?? best
+    if (!selected) return
+    setPlaying(false)
+    const params = new URLSearchParams(location.hash.startsWith('#map=') ? location.hash.slice(1) : 'map=')
+    params.set('storm', selected.r.id)
+    location.hash = params.toString()
+  }
+  function closeStorm() {
+    const params = new URLSearchParams(location.hash.slice(1))
+    params.delete('storm')
+    history.replaceState(null, '', `#${params}`)
+    setStormId(null)
+  }
   // The timeline counts calendar dates from the snapshot's UTC date. Each mountain's days are its
   // own local days, so a date is looked up per mountain (see dayIndex below).
   const day0 = useMemo(() => Math.floor(p.generated.getTime() / DAY_MS) * DAY_MS, [p.generated])
@@ -116,11 +158,8 @@ export default function MapView(p: MapViewProps) {
       style: STYLES[theme],
       ...worldView(el.current),
       attributionControl: { compact: true },
-      dragRotate: false,
-      pitchWithRotate: false,
     })
-    map.touchZoomRotate.disableRotation()
-    map.addControl(new NavigationControl({ showCompass: false }), 'top-right')
+    map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right')
     mapRef.current = map
 
     map.on('load', () => {
@@ -177,7 +216,6 @@ export default function MapView(p: MapViewProps) {
         }
         add('pop-name', props.n)
         add('muted', props.where)
-        add('pop-value', props.label)
         const report = add('pop-runs', '')
         add('pop-btn', 'Open forecast', 'button').addEventListener('click', () => onOpen.current(props.id))
         const marker = new Popup({ offset: 12, maxWidth: '290px' }).setLngLat(f.geometry.coordinates as [number, number]).setDOMContent(node).addTo(map)
@@ -198,17 +236,22 @@ export default function MapView(p: MapViewProps) {
   }, [theme])
 
   // --- Mountains ------------------------------------------------------------------------------
-  const what = bubbles === 'daily' ? 'Snowfall that day' : METRICS.find((m) => m.id === p.metric)!.label
-  useEffect(() => {
-    const map = mapRef.current
-    if (!ready || !map) return
-    const scale = snowScale(p.dark, p.units)
+  const what = hourly ? 'Hourly snowfall' : bubbles === 'daily' ? 'Snowfall that day' : METRICS.find((m) => m.id === p.metric)!.label
+  const scale = useMemo(() => {
+    const base = snowScale(p.dark, p.units)
+    if (!hourly) return base
+    const breaksCm = [0.05, 0.25, 0.5, 1, 2, 4]
+    return { ...base, breaksCm, labels: breaksCm.map(value => String(Number(snowValue(value, p.units).toFixed(2)))) }
+  }, [hourly, p.dark, p.units])
+  const hourMs = hourly ? stepMs : null
+  const features = useMemo(() => {
     const li = LEVEL_INDEX[p.level]
     // The mountain's own local day that falls on the timeline's date.
     const dayIndex = (d0: string) => Math.max(0, Math.min(13, Math.round((dateMs - Date.parse(`${d0}T00:00:00Z`)) / DAY_MS)))
-    const features = p.rows.map((row) => {
-      const cm = bubbles === 'daily' ? (row.f ? row.f.d[li][dayIndex(row.f.d0)] : null) : valueOf(row, p.metric, p.level)
-      const snow = snowClass(cm, scale) >= 0 ? `${fmtSnowNum(cm, p.units)} ${snowUnit(p.units)}` : ''
+    return p.rows.map((row) => {
+      const cm = hourMs != null ? hourlyAt(row.f, li, hourMs) : bubbles === 'daily' ? (row.f ? row.f.d[li][dayIndex(row.f.d0)] : null) : valueOf(row, p.metric, p.level)
+      const amount = cm == null ? 'Unavailable' : hourMs == null ? fmtSnow(cm, p.units) : `${snowValue(cm, p.units).toFixed(2)} ${snowUnit(p.units)}`
+      const snow = snowClass(cm, scale) >= 0 ? amount : ''
       const runs = daily.labels.get(row.r.id)
       return {
         type: 'Feature' as const,
@@ -221,12 +264,16 @@ export default function MapView(p: MapViewProps) {
           c: snowColor(cm, scale),
           r: snowRadius(cm, scale),
           t: [row.r.n, snow, runs && `Today: ${runs}`].filter(Boolean).join('\n'),
-          label: `${fmtSnow(cm, p.units)} · ${what.toLowerCase()}`,
+          label: `${amount} · ${what.toLowerCase()}`,
         },
       }
     })
+  }, [p.rows, p.metric, p.level, p.units, scale, bubbles, dateMs, hourMs, what, daily.labels])
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map) return
     ;(map.getSource('resorts') as GeoJSONSource).setData({ type: 'FeatureCollection', features })
-  }, [ready, p.rows, p.metric, p.level, p.units, p.dark, bubbles, dateMs, what, daily.labels])
+  }, [ready, features])
 
   // Frame the mountains whenever the filters change.
   useEffect(() => {
@@ -280,41 +327,41 @@ export default function MapView(p: MapViewProps) {
 
   // --- Model field ----------------------------------------------------------------------------
   useEffect(() => {
-    if (!modelLayer) return
+    if (!modelLayer || !variable) return
     const ctl = new AbortController()
     setNote('')
-    Promise.all([ensureOmProtocol(), fetchModelRun(Date.now(), ctl.signal)])
+    Promise.all([ensureOmProtocol(), fetchModelRun(Date.now(), AbortSignal.any([ctl.signal, AbortSignal.timeout(12000)]), modelLayer.domain, variable)])
       .then(([, r]) => {
         if (ctl.signal.aborted) return
         setRun(r)
         setStep(0)
-        setLegendScale(getScale ? getScale(modelLayer.id, p.dark) : null)
+        setLegendScale(getScale ? getScale(variable, p.dark) : null)
       })
       .catch(() => !ctl.signal.aborted && setNote('The model weather layer is not reachable right now.'))
     return () => ctl.abort()
-  }, [modelLayer, p.dark])
+  }, [modelLayer, variable, p.dark])
 
-  const stepIndex = modelLayer && run ? run.steps[Math.min(step, run.steps.length - 1)]?.index : undefined
   useEffect(() => {
     const map = mapRef.current
-    if (!ready || !map || !modelLayer || stepIndex == null) return
-    const url = modelSourceUrl(modelLayer.id, stepIndex, p.dark)
+    if (!ready || !map) return
+    if (!variable || !run) {
+      if (map.getLayer('om')) map.removeLayer('om')
+      if (map.getSource('om')) map.removeSource('om')
+      return
+    }
+    const url = modelSourceUrl(variable, run, stepMs, p.dark)
+    const onError = (event: object) => {
+      if ('sourceId' in event && event.sourceId === 'om') { setNote('Weather tiles unavailable. Blank areas do not mean zero.'); setPlaying(false) }
+    }
+    map.on('error', onError)
     const existing = map.getSource('om') as RasterTileSource | undefined
     if (existing) existing.setUrl(url)
     else {
-      map.addSource('om', { type: 'raster', url, tileSize: 256, maxzoom: 10, attribution: 'Model field: NOAA GFS via Open-Meteo' })
+      map.addSource('om', { type: 'raster', url, tileSize: 256, maxzoom: 10, attribution: 'NOAA via Open-Meteo' })
       map.addLayer({ id: 'om', type: 'raster', source: 'om', paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0 } }, CIRCLES)
     }
-  }, [ready, modelLayer, stepIndex, p.dark])
-
-  useEffect(() => {
-    const map = mapRef.current
-    if (!ready || !map || modelLayer) return
-    if (map.getLayer('om')) map.removeLayer('om')
-    if (map.getSource('om')) map.removeSource('om')
-    setRun(null)
-    setLegendScale(null)
-  }, [ready, modelLayer])
+    return () => { map.off('error', onError) }
+  }, [ready, variable, run, stepMs, p.dark])
 
   // --- Timeline -------------------------------------------------------------------------------
   useEffect(() => {
@@ -343,17 +390,18 @@ export default function MapView(p: MapViewProps) {
   }, [playing, steps, modelLayer, step])
 
   const when = modelLayer && run
-    ? new Date(stepMs).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    ? new Date(stepMs).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
     : new Date(dateMs).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
-  const scale = snowScale(p.dark, p.units)
   const metricDef = METRICS.find((m) => m.id === p.metric)!
 
   return (
     <>
       <div className={hasTimeline ? 'map-shell has-timeline' : 'map-shell'}>
         <div className="map" ref={el} />
-        {popup && createPortal(popupBoard ? <RunReport compact board={popupBoard} data={daily} />
-          : <span className="muted">Today's run count unavailable</span>, popup.node)}
+        {popup && createPortal(<><div className="pop-value">{features.find(feature => feature.properties.id === popup.id)?.properties.label}</div>
+          {popupBoard ? <RunReport compact board={popupBoard} data={daily} /> : <span className="muted">Today's run count unavailable</span>}
+          <button className="pop-btn" onClick={() => openStorm(popup.id)}>3D storm here</button></>, popup.node)}
+        {storm && !free && createPortal(<StormView key={storm.r.id} resort={storm.r} rows={p.rows} units={p.units} close={closeStorm} />, document.body)}
         {visibleBoards.length > 0 && <details className="map-panel map-reports">
           <summary>Run reports · Today</summary>
           <p className="muted">Named runs marked open, by resort local date. Partial openings and holds are separate.</p>
@@ -369,28 +417,31 @@ export default function MapView(p: MapViewProps) {
             <span className="cap">Circles show</span>
             <Segmented
               label="What the circles show"
-              options={[{ id: 'total', label: metricDef.past ? `Last ${metricDef.short}` : metricDef.short }, { id: 'daily', label: 'Day by day', locked: free }]}
+              options={[{ id: 'total', label: metricDef.past ? `Last ${metricDef.short}` : metricDef.short }, { id: 'daily', label: 'Daily', locked: free }, ...(modelLayer && hasHours ? [{ id: 'hourly', label: 'Hourly' }] : [])]}
               value={bubbles}
-              onChange={(v) => (free && v === 'daily' ? ask('outlook') : setBubbles(v as 'total' | 'daily'))}
+              onChange={(v) => (free && v !== 'total' ? ask('outlook') : setBubbles(v as typeof bubbles))}
             />
           </div>
           <div className="control">
             <label className="cap" htmlFor="m-overlay">Weather layer</label>
-            <select id="m-overlay" value={overlay} onChange={(e) => { if (free && e.target.value !== 'none') return ask('layers'); setNote(''); setOverlay(e.target.value) }}>
+            <select id="m-overlay" value={overlay} onChange={(event) => chooseOverlay(event.target.value)}>
               <option value="none">None</option>
               {/* RainViewer's radar is licensed for personal and educational use: not shown where Pro is sold. */}
               {!paywall && <option value="radar">Live radar, last 2 hours</option>}
               {MODEL_LAYERS.map((l) => <option key={l.id} value={l.id}>{l.label}, forecast{free ? ' (Pro)' : ''}</option>)}
             </select>
           </div>
+          <button className="storm-launch" disabled={!p.rows.length} onClick={() => openStorm(popup?.id)} title="Selected mountain or highest 3-day forecast in view">3D storm</button>
         </div>
+
+        {(note || (modelLayer && !run)) && <div className="map-panel field-note" role="status">{note || 'Loading model…'}</div>}
 
         <details className="map-panel legend-box" open={legendOpen} onToggle={(e) => setLegendOpen(e.currentTarget.open)}>
           <summary className="legend-title">{what} at {LEVEL_LABELS[p.level].toLowerCase()} elevation, {snowUnitName(p.units)}</summary>
           <div className="swatches">
             <span>
               <i style={{ width: 6, height: 6, background: scale.none }} />
-              none
+              low / n.a.
             </span>
             {scale.breaksCm.map((cm, i) => {
               // Each class is drawn at the size of a total in the middle of it.
@@ -407,7 +458,7 @@ export default function MapView(p: MapViewProps) {
           {overlay === 'radar' && radar && (
             <div className="map-note">Radar at {new Date(radar.frames[radarFrame].time * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}: rain and snow falling now</div>
           )}
-          {note && <div className="map-note">{note}</div>}
+          {run && <div className="map-note">Run {new Date(run.reference).toLocaleString()} · {run.domain === HRRR_DOMAIN ? 'Contiguous US only' : 'Global'}{hourly && ' · Hourly circles cover up to 72 h from snapshot'}</div>}
         </details>
 
         {hasTimeline && (
@@ -415,7 +466,7 @@ export default function MapView(p: MapViewProps) {
             <button type="button" className="icon-btn is-round is-accent" onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause the animation' : 'Play the animation'}>
               {playing ? <IconPause /> : <IconPlay />}
             </button>
-            <span className="when">{when}</span>
+            <span className="when">{when}{modelLayer && <small>{modelLayer.legend}</small>}</span>
             <input type="range" min={0} max={steps - 1} step={1} value={Math.min(step, steps - 1)} aria-label="Forecast time" onChange={(e) => { setPlaying(false); setStep(Number(e.target.value)) }} />
           </div>
         )}

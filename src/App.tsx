@@ -3,13 +3,14 @@ import { Controls, FilterChips, FilterSheet, PeriodBar, type ControlState, type 
 import { Detail } from './components/Detail.tsx'
 import { IconAccuracy, IconClose, IconMap, IconRank, IconSearch, IconStar, Logo } from './components/icons.tsx'
 import { ProButton, usePlan } from './components/Plan.tsx'
-import { Rankings } from './components/Rankings.tsx'
+import { Rankings, SnowBadge } from './components/Rankings.tsx'
 import { applyFilters, loadDataset, METRICS, NO_FILTERS, sortRows, valueOf, type Dataset, type Filters, type Metric, type Row, type SortKey } from './lib/data.ts'
 import { fmtAgo, useAsync, useLocation, useMediaQuery, usePersisted, useSaved } from './lib/hooks.ts'
 import { fetchData } from './lib/origin.ts'
 import { reportAge, type ReportFile } from './lib/reports.ts'
 import { MODELS, type Level } from './lib/models.ts'
 import { allowedLevel, allowedMetric, allowedSort, levelNeeds, metricNeeds, passesNeed, savingNeeds, sortNeeds } from './lib/plan.ts'
+import { snowScale } from './lib/scale.ts'
 import { defaultUnits, fmtSnow, type Units } from './lib/units.ts'
 
 // The map brings a large library with it: load it only when the Map tab is opened.
@@ -23,6 +24,28 @@ const TABS: { id: Tab; label: string; icon: () => React.ReactNode }[] = [
   { id: 'accuracy', label: 'Accuracy', icon: () => <IconAccuracy /> },
   { id: 'saved', label: 'Saved', icon: () => <IconStar /> },
 ]
+
+const HEADINGS: Record<SortKey, { desc: string; asc: string }> = {
+  snow: { desc: 'Most snow', asc: 'Least snow' },
+  depth: { desc: 'Deepest snow on the ground', asc: 'Shallowest snow on the ground' },
+  near: { desc: 'Farthest mountains', asc: 'Nearest mountains' },
+  vert: { desc: 'Biggest vertical drop', asc: 'Smallest vertical drop' },
+  base: { desc: 'Highest bases', asc: 'Lowest bases' },
+  top: { desc: 'Highest summits', asc: 'Lowest summits' },
+  km: { desc: 'Biggest ski areas', asc: 'Smallest ski areas' },
+  agree: { desc: 'Most certain forecasts', asc: 'Least certain forecasts' },
+  name: { desc: 'Mountains, Z to A', asc: 'Mountains, A to Z' },
+}
+
+const moveTabFocus = (e: React.KeyboardEvent<HTMLElement>) => {
+  const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+  if (!step) return
+  const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+  const at = tabs.findIndex((tab) => tab === document.activeElement)
+  if (at < 0) return
+  e.preventDefault()
+  tabs[(at + step + tabs.length) % tabs.length].focus()
+}
 
 /** The open resort lives in the URL hash, so the phone's back gesture closes the panel. */
 function useOpenResort(): [string | null, (id: string | null) => void] {
@@ -68,6 +91,29 @@ function OutlookTeaser({ rows, units, onAsk }: { rows: readonly Row[]; units: Un
       </span>
       <span className="teaser-cta">See where with Pro</span>
     </button>
+  )
+}
+
+const SAVED_PREVIEW = 8
+
+function SavedStrip({ rows, metric, level, units, dark, onOpen, onAll }: { rows: readonly Row[]; metric: Metric; level: Level; units: Units; dark: boolean; onOpen: (id: string) => void; onAll: () => void }) {
+  const scale = snowScale(dark, units)
+  const more = rows.length - SAVED_PREVIEW
+  return (
+    <section className="favs" aria-label="Your saved mountains">
+      <button type="button" className="favs-all" onClick={onAll}><IconStar size={16} filled /> Your mountains</button>
+      <ul>
+        {rows.slice(0, SAVED_PREVIEW).map((row) => (
+          <li key={row.r.id}>
+            <button type="button" className="fav" onClick={() => onOpen(row.r.id)}>
+              <span className="fav-name">{row.r.n}</span>
+              <SnowBadge cm={valueOf(row, metric, level)} units={units} scale={scale} />
+            </button>
+          </li>
+        ))}
+        {more > 0 && <li><button type="button" className="fav is-more" onClick={onAll}>{more} more saved</button></li>}
+      </ul>
+    </section>
   )
 }
 
@@ -170,44 +216,58 @@ export function App() {
   const measured = useMemo(() => ranked.filter((row) => row.o).length, [ranked])
   const openRow = data && openId ? data.rows.find((row) => row.r.id === openId) : undefined
   const closeDetail = useCallback(() => setOpenId(null), [setOpenId])
+  const view = useRef<HTMLElement>(null)
 
-  if (error) return <div className="fatal">Could not load the forecast data ({error}). Check the connection and reload.</div>
-  if (!data) return <div className="loading"><Logo size={44} /><p>Loading the latest snow forecast…</p></div>
+  if (error) return <div className="fatal" role="alert"><Logo size={44} /><p>Could not load the forecast data ({error}). Check the connection and reload.</p></div>
+  if (!data) return <div className="loading" role="status"><Logo size={44} /><p>Loading the latest snow forecast…</p></div>
 
   const control: ControlState = { rows: data.rows, passes: data.passes, units, setUnits, level, setLevel, filters, setFilters, sort, setSort }
   const listProps = { passes: data.passes, units, dark, metric: metricOk, setMetric: setMetricOnly, level, sort, setSort, here, wide, isSaved, toggleSaved, onOpen: setOpenId }
+  const period = METRICS.find((m) => m.id === metricOk)!.label.toLowerCase()
+  const elevation = level === 'top' ? 'summit' : level
+  const heading = HEADINGS[order.key][order.desc ? 'desc' : 'asc']
+  const narrowed = query !== '' || reportsOnly || filters.passes.length > 0 || filters.region !== '' || filters.minVert > 0
+  const clearAll = () => {
+    setFilters(NO_FILTERS)
+    setReportsOnly(false)
+  }
+  const reportBox = <input type="checkbox" checked={reportsOnly} onChange={(e) => setReportsOnly(e.target.checked)} />
+  const reportChip = tab === 'rank' && reports.status === 'ready' && (
+    <label className={reportsOnly ? 'fchip is-check is-on' : 'fchip is-check'}>{reportBox} Resort report within 36 h <span className="count">{reportedRows.length}</span></label>
+  )
 
   return (
     <div className={`app is-${tab}`}>
+      <button type="button" className="skip-link" onClick={() => view.current?.focus()}>Skip to content</button>
       <div className="chrome">
         <header className="topbar">
           <a className="brand" href="./" aria-label="Powtracker home">
             <Logo />
             <span>Powtracker</span>
           </a>
+          {wide && (
+            <nav className="toptabs" role="tablist" aria-label="Sections" onKeyDown={moveTabFocus}>
+              {TABS.map((t) => (
+                <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} aria-controls="view" onClick={() => selectTab(t.id)}>
+                  {t.label}{t.id === 'saved' && saved.length > 0 && <span className="count">{saved.length}</span>}
+                </button>
+              ))}
+            </nav>
+          )}
           <label className="search">
             <IconSearch />
             <span className="sr-only">Search mountains</span>
             <input id="f-q" type="search" placeholder="Search mountains, regions, countries" value={query} onChange={(e) => setQuery(e.target.value)} enterKeyHint="search" autoComplete="off" />
             {query && <button type="button" aria-label="Clear the search" onClick={() => setQuery('')}><IconClose size={16} /></button>}
           </label>
-          {wide && (
-            <nav className="toptabs" role="tablist">
-              {TABS.map((t) => (
-                <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => selectTab(t.id)}>
-                  {t.label}{t.id === 'saved' && saved.length > 0 && <span className="count">{saved.length}</span>}
-                </button>
-              ))}
-            </nav>
-          )}
           <ProButton />
         </header>
         {tab !== 'accuracy' && <PeriodBar metric={metricOk} setMetric={setMetric} />}
       </div>
 
-      {tab !== 'accuracy' && tab !== 'saved' && (wide ? <Controls {...control} /> : <FilterChips {...control} onOpen={setSheet} />)}
+      {tab !== 'accuracy' && tab !== 'saved' && (wide ? <Controls {...control} /> : <FilterChips {...control} onOpen={setSheet} extra={reportChip} />)}
 
-      <main>
+      <main id="view" ref={view} tabIndex={-1}>
         {tab === 'accuracy' ? <Suspense fallback={<p role="status">Loading accuracy…</p>}>
           <Accuracy rows={data.rows} query={query} units={units} setUnits={setUnits} onOpen={setOpenId} />
         </Suspense> : <>
@@ -218,26 +278,37 @@ export function App() {
 
         {tab === 'rank' && (
           <>
-            <p className="summary">
-              <b>{ranked.length.toLocaleString('en-US')}</b> mountains · updated {fmtAgo(data.generated)} · {MODELS.length} weather models
-              {measured > 0 && <> · {measured.toLocaleString('en-US')} with station readings</>}
-            </p>
-            {reports.status === 'ready' && <label className="check"><input type="checkbox" checked={reportsOnly} onChange={e => setReportsOnly(e.target.checked)} /> Only mountains with a resort report in the last 36 hours ({reportedRows.length})</label>}
+            <header className="page-head">
+              <div>
+                <h1>{heading}{(order.key === 'snow' || order.key === 'agree') && <span>, {period}</span>}</h1>
+                <p className="summary" aria-live="polite">
+                  <b>{ranked.length.toLocaleString('en-US')}</b> mountains · {elevation} elevation · updated {fmtAgo(data.generated)}
+                  <span className="summary-more"> · {MODELS.length} weather models{measured > 0 && <> · {measured.toLocaleString('en-US')} with station readings</>}</span>
+                </p>
+              </div>
+              {wide && reports.status === 'ready' && <label className="check">{reportBox} Only mountains with a resort report in the last 36 hours ({reportedRows.length})</label>}
+            </header>
             {plan === 'free' && <OutlookTeaser rows={data.rows} units={units} onAsk={() => ask('outlook')} />}
-            <Rankings {...listProps} rows={ranked} empty={<><b>No mountains match.</b><span>Try a different search or loosen the filters.</span></>} />
+            {savedRows.length > 0 && query === '' && <SavedStrip rows={savedRows} metric={metricOk} level={level} units={units} dark={dark} onOpen={setOpenId} onAll={() => selectTab('saved')} />}
+            <Rankings {...listProps} rows={ranked} empty={<><b>No mountains match.</b><span>Try a different search or loosen the filters.</span>{narrowed && <button type="button" className="ghost-btn" onClick={clearAll}>Clear search and filters</button>}</>} />
           </>
         )}
         {tab === 'saved' && (
           <>
-            <p className="summary"><b>{savedRows.length}</b> saved {savedRows.length === 1 ? 'mountain' : 'mountains'} · updated {fmtAgo(data.generated)}</p>
+            <header className="page-head">
+              <div>
+                <h1>Your mountains<span>, {period}</span></h1>
+                <p className="summary" aria-live="polite"><b>{savedRows.length}</b> saved {savedRows.length === 1 ? 'mountain' : 'mountains'} · {elevation} elevation · updated {fmtAgo(data.generated)}</p>
+              </div>
+            </header>
             <Rankings
               {...listProps}
               rows={savedRows}
               empty={
                 saved.length > 0 ? (
-                  <><b>None of your saved mountains match.</b><span>Clear the search to see all {saved.length}.</span></>
+                  <><b>None of your saved mountains match.</b><span>Clear the search to see all {saved.length}.</span>{query !== '' && <button type="button" className="ghost-btn" onClick={() => setQuery('')}>Clear the search</button>}</>
                 ) : (
-                  <><IconStar size={30} /><b>No saved mountains yet.</b><span>Tap the star on any mountain to keep it here.</span><button type="button" className="primary-btn" onClick={() => setTab('rank')}>Browse the rankings</button></>
+                  <><IconStar size={30} /><b>No saved mountains yet.</b><span>Tap the star on any mountain to keep it here.</span><button type="button" className="primary-btn" onClick={() => selectTab('rank')}>Browse the rankings</button></>
                 )
               }
             />
@@ -245,6 +316,7 @@ export function App() {
         )}
         {tab === 'map' && (
           <Suspense fallback={<div className="loading">Loading the map…</div>}>
+            <h1 className="sr-only">Snow map, {period}</h1>
             <MapView rows={filtered} fitKey={filterKey} metric={metricOk} level={level} units={units} dark={dark} generated={data.generated} onOpen={setOpenId} />
           </Suspense>
         )}
@@ -275,11 +347,11 @@ export function App() {
       )}
 
       {!wide && (
-        <nav className="bottomnav" role="tablist" aria-label="Sections">
+        <nav className="bottomnav" role="tablist" aria-label="Sections" onKeyDown={moveTabFocus}>
           {TABS.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => selectTab(t.id)}>
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} aria-controls="view" onClick={() => selectTab(t.id)}>
               {t.icon()}
-              <span>{t.label}</span>
+              <span>{t.label}{t.id === 'saved' && saved.length > 0 && <span className="count"> {saved.length}</span>}</span>
             </button>
           ))}
         </nav>

@@ -6,7 +6,7 @@
 import type { Resort } from './types.ts'
 import { category, type DailyBoard } from './daily-runs.ts'
 import { parseOperatorRuns } from './operator-runs.ts'
-import type { Board } from './run-boards.ts'
+import { runBoards, type Board } from './run-boards.ts'
 
 export type Feed = { provider: 'mtnpowder'; id: number } | { provider: 'intermaps'; slug: string }
 
@@ -15,26 +15,8 @@ export type Feed = { provider: 'mtnpowder'; id: number } | { provider: 'intermap
  * by listing the feed's ids on 2026-11-17 (scripts/probe/mtnpowder-ids.mjs) and matching names;
  * only ids that carry lift and trail data are listed.
  */
-const MTNPOWDER: Record<string, number> = {
-  '29d4f325': 1, // Stratton
-  '856ac5fd': 1, // Stratton (mapped twice in OpenStreetMap)
-  '1facaf3d': 2, // Snowshoe
-  c5f70b63: 3, // Blue Mountain, Ontario
-  b7cad93e: 4, // Tremblant
-  eac3283b: 5, // Winter Park
-  '52670964': 6, // Steamboat
-  b7a20021: 49, // Deer Valley
-  '78bac123': 57, // Bear Mountain
-  '553e5c08': 58, // Snow Summit
-  '1f94daed': 59, // June Mountain
-  ba4944ec: 60, // Mammoth Mountain
-  fa7bea0b: 61, // Palisades Tahoe, Olympic Valley
-  '86d9955c': 61, // Palisades Tahoe, Alpine Meadows
-  b40e9251: 65, // Solitude
-  '51088afb': 70, // Sugarbush
-  '89f555b5': 80, // Crystal Mountain, Washington
-  '1e281ff3': 93, // Arapahoe Basin
-}
+const MTNPOWDER: Record<string, number> = Object.fromEntries(runBoards.filter(board => !board.domain)
+  .flatMap(board => board.ids.map(id => [id, board.identity])))
 
 /**
  * Intermaps resorts: feed slug, then the mountains it covers. Slugs were found by trying resort
@@ -342,7 +324,7 @@ export async function fetchLiveStatus(feed: Feed, signal?: AbortSignal, board?: 
   if (feed.provider === 'intermaps') return parseIntermaps(body, feed.slug)
   const status = parseFeed(body)
   if (board && !board.domain && board.identity === feed.id) {
-    if (body.Name !== board.name) throw Error('Unexpected resort name')
+    if (body.Name !== (board.feedName ?? board.name)) throw Error('Unexpected resort name')
     const checked = new Date().toISOString()
     try {
       status.namedBoard = { ...parseOperatorRuns(board, body), checked }

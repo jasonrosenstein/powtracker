@@ -24,13 +24,13 @@ export type Category = keyof typeof categories
 export function category(run: Pick<NamedRun, 'label' | 'note'>): Category {
   const label = run.label.trim().toLowerCase()
   const note = run.note.toLowerCase()
-  if (/^closed(?: \(opens tomorrow\))?$/.test(label)) return 'closed'
+  if (/^closed(?: \(opens tomorrow\)| - race \/ event in-progress)?$/.test(label)) return 'closed'
   if (/^(?:delayed|hold|on hold|wind hold|weather hold)$/.test(label)) return 'hold'
   if (/^(?:scheduled|in preparation|preparation)$/.test(label)) return 'scheduled'
   if (label === 'open' && /\b(closed|not open)\b/.test(note)) return 'unknown'
   if (label === 'open' && /\b(delay(?:ed)?|hold)\b/.test(note)) return 'hold'
   if (label === 'open' && /\b(scheduled|opens tomorrow|in preparation)\b/.test(note)) return 'scheduled'
-  if (/\b(only|partial(?:ly)?|restricted|lower open|upper open|ski[- ]school)\b/.test(`${label} ${note}`)) return 'partial'
+  if (/\b(only|partial(?:ly)?|restricted|lower open|upper open|ski[- ]school|race training)\b/.test(`${label} ${note}`)) return 'partial'
   if (label !== 'open') return 'unknown'
   return note.trim() ? 'noted' : 'open'
 }
@@ -94,9 +94,10 @@ export function currentReport(board: Board, report: DailyBoard | undefined, now:
   const total = report.runs.length
   const marked = counts.open + counts.noted
   const ratio = marked || counts.closed === total ? `${marked}/${total}` : null
-  const label = ratio ? `${ratio} marked open${counts.noted ? ` (${counts.noted} with notes)` : ''}` : ''
+  const scope = board.scope ? `${board.scope} · ` : ''
+  const label = ratio ? `${scope}${ratio} marked open${counts.noted ? ` (${counts.noted} with notes)` : ''}` : ''
   const headline = ratio ? `${marked} of ${total} named runs marked open` : `${total} named runs · No confirmed open count`
-  return { runs: report.runs, counts, label, headline, stamp: report.stamp, checked: report.checked }
+  return { runs: report.runs, counts, label, headline: scope + headline, stamp: report.stamp, checked: report.checked }
 }
 
 export function latestBoard(board: Board, saved: DailyBoard | undefined, live: DailyBoard | undefined, now: number) {

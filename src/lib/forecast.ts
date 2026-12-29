@@ -116,10 +116,13 @@ export function summarise(h: HourlyModels, base: number, top: number, nowMs: num
   const levels = [base, (base + top) / 2, top]
   const now = nowIndex(h, nowMs)
   const rain: (number | null)[][] = []
+  const hourlyCm: (number | null)[][] = []
   const out: ResortForecast = { startSec: timeAt(h, now) / 1000, rain, w: [], lo: [], hi: [], n: [0, 0, 0], d: [], p: [], mm: [], t: [null, null], d0: h.time[dayStartIndex(0)]?.slice(0, 10) ?? '' }
+  out.hourlyCm = hourlyCm
 
   levels.forEach((z, li) => {
     const snow = snowAtLevel(h, z, models)
+    hourlyCm.push(snow.mean.slice(now + 1, now + 73).map(value => value == null ? null : Math.round(value * 100) / 100))
     const totals = WINDOWS_H.map((hours) => windowTotal(snow, now, hours))
     out.w.push(totals.map((t) => r1(t.mean)))
     out.lo.push(totals.map((t) => r1(t.lo)))

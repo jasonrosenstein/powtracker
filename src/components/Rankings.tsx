@@ -1,6 +1,6 @@
 // The ranked list: cards on a phone, a sortable table on wide screens. Rows render in pages so a
 // phone never lays out two thousand of them at once.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Spark } from '../charts/charts.tsx'
 import { CONFIDENCE_LABEL, confidenceOf, distanceKm, LEVEL_INDEX, measuredDepth, measuredFall, METRICS, openingLine, spreadOf, valueOf, type LatLon, type Metric, type Row, type SortKey } from '../lib/data.ts'
 import { LEVEL_LABELS, type Level } from '../lib/models.ts'
@@ -49,6 +49,17 @@ export function SeasonTag({ opening }: { opening: Row['op'] }) {
   return season ? <span className="tag is-season">{season.short}</span> : null
 }
 
+export function SnowTrack({ cm, lo, hi, max }: { cm: number | null; lo?: number | null; hi?: number | null; max: number }) {
+  const at = (v: number) => `${max > 0 ? Math.min(100, Math.max(0, (v / max) * 100)) : 0}%`
+  return (
+    <span className="track" aria-hidden="true">
+      {cm != null && hi != null && <i className="track-range" style={{ width: at(hi) }} />}
+      {cm != null && <i className="track-sure" style={{ width: at(Math.min(lo ?? cm, cm)) }} />}
+      {cm != null && hi != null && <i className="track-mark" style={{ left: at(cm) }} />}
+    </span>
+  )
+}
+
 export function SaveButton({ saved, name, onToggle }: { saved: boolean; name: string; onToggle: () => void }) {
   return (
     <button type="button" className="star" aria-pressed={saved} aria-label={saved ? `Remove ${name} from saved` : `Save ${name}`} onClick={(e) => { e.stopPropagation(); onToggle() }}>
@@ -75,6 +86,10 @@ export function Rankings(p: RankingsProps) {
     io.observe(el)
     return () => io.disconnect()
   }, [more])
+  const trackMax = useMemo(
+    () => p.rows.reduce((max, row) => Math.max(max, valueOf(row, p.metric, p.level) ?? 0, spreadOf(row.f, p.metric, p.level)?.hi ?? 0), 0),
+    [p.rows, p.metric, p.level],
+  )
 
   if (p.rows.length === 0) return <div className="empty">{p.empty}</div>
 
@@ -112,12 +127,21 @@ export function Rankings(p: RankingsProps) {
     const measured = measuredFall(row, p.metric)
     return measured ? <><span className="dot-measured" aria-hidden="true" /> Measured at {measured.st}</> : 'Model estimate'
   }
+  const comparison = (row: Row): ReactNode => {
+    const spread = spreadOf(row.f, p.metric, p.level)
+    return (
+      <span className="track-line">
+        <SnowTrack cm={valueOf(row, p.metric, p.level)} lo={spread?.lo} hi={spread?.hi} max={trackMax} />
+        {!metricDef.past && <span className="range num">{spread && fmtSnowRange(spread.lo, spread.hi, p.units)}</span>}
+      </span>
+    )
+  }
 
   return (
     <>
       {p.wide ? (
         <div className="card table-card">
-          <WideTable {...p} visible={visible} passShort={passShort} scale={scale} backing={backing} sparkDays={sparkDays} />
+          <WideTable {...p} visible={visible} passShort={passShort} scale={scale} backing={backing} comparison={comparison} sparkDays={sparkDays} />
         </div>
       ) : (
         <ol className="mcards">
@@ -144,6 +168,7 @@ export function Rankings(p: RankingsProps) {
                   </span>
                   <SnowBadge cm={valueOf(row, p.metric, p.level)} units={p.units} scale={scale} />
                   <span className="mcard-foot">
+                    {comparison(row)}
                     {row.f && <Spark days={row.f.d[li].slice(0, sparkDays)} />}
                     <span className="backing">{backing(row)}</span>
                   </span>
@@ -161,14 +186,25 @@ export function Rankings(p: RankingsProps) {
       <p className="list-note">
         {metricDef.past
           ? <>Snow that has fallen, in {snowUnitName(p.units)}: <span className="dot-measured" aria-hidden="true" /> measured at a snow station within 10 km where there is one, otherwise the weather models' estimate at {LEVEL_LABELS[p.level].toLowerCase()} elevation.</>
-          : <>Forecast snowfall at {LEVEL_LABELS[p.level].toLowerCase()} elevation, in {snowUnitName(p.units)}.</>}{' '}
+          : <>Forecast snowfall at {LEVEL_LABELS[p.level].toLowerCase()} elevation, in {snowUnitName(p.units)}. On each track the solid part reaches the lowest model, the pale part the highest, and the mark is the consensus.</>}{' '}
+        Every track in this list shares one scale.{' '}
         Snow on the ground is measured at the nearest station. The small bars are the next {sparkDays} days.
       </p>
     </>
   )
 }
 
-function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string) => string; scale: SnowScale; backing: (row: Row) => ReactNode; sparkDays: number }) {
+function Th({ label, active, desc, picked, onClick, title, locked }: { label: string; active: boolean; desc: boolean; picked?: boolean; onClick: () => void; title?: string; locked?: boolean }) {
+  return (
+    <th scope="col" className={picked ? 'is-key' : undefined} aria-sort={active ? (desc ? 'descending' : 'ascending') : undefined} title={title}>
+      <button type="button" onClick={onClick}>
+        {label} {locked ? <IconLock size={12} /> : <span className="arrow" aria-hidden="true">{active ? (desc ? '↓' : '↑') : ''}</span>}
+      </button>
+    </th>
+  )
+}
+
+function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string) => string; scale: SnowScale; backing: (row: Row) => ReactNode; comparison: (row: Row) => ReactNode; sparkDays: number }) {
   const { plan } = usePlan()
   const sortBy = (key: SortKey, defaultDesc = true) => p.setSort({ key, desc: p.sort.key === key ? !p.sort.desc : defaultDesc })
   const sortBySnow = (metric: Metric) => {
@@ -177,35 +213,28 @@ function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string
     p.setMetric(metric)
     if (!metricNeeds(plan, metric)) p.setSort({ key: 'snow', desc: same ? !p.sort.desc : true })
   }
-  const Th = ({ label, active, onClick, title, locked }: { label: string; active: boolean; onClick: () => void; title?: string; locked?: boolean }) => (
-    <th scope="col" aria-sort={active ? (p.sort.desc ? 'descending' : 'ascending') : undefined} title={title}>
-      <button type="button" onClick={onClick}>
-        {label} {locked ? <IconLock size={12} /> : <span className="arrow" aria-hidden="true">{active ? (p.sort.desc ? '↓' : '↑') : ''}</span>}
-      </button>
-    </th>
-  )
   const li = LEVEL_INDEX[p.level]
+  const desc = p.sort.desc
   return (
     <div className="table-wrap">
-      <table className="rank">
+      <table className="rank" data-sort={p.sort.key}>
         <thead>
           <tr>
             <th scope="col"><span className="th-plain">#</span></th>
-            <Th label="Mountain" active={p.sort.key === 'name'} onClick={() => sortBy('name', false)} />
-            <Th label={`Vertical, ${elevUnit(p.units)}`} active={p.sort.key === 'vert'} onClick={() => sortBy('vert')} />
-            <Th label="Base" active={p.sort.key === 'base'} onClick={() => sortBy('base')} />
-            <Th label="Summit" active={p.sort.key === 'top'} onClick={() => sortBy('top')} />
-            <Th label={`Depth, ${snowUnit(p.units)}`} active={p.sort.key === 'depth'} onClick={() => sortBy('depth')} title="Snow on the ground, measured at the nearest station" locked={sortNeeds(plan, 'depth') != null} />
+            <Th label="Mountain" desc={desc} active={p.sort.key === 'name'} onClick={() => sortBy('name', false)} />
+            <Th label={`Vertical, ${elevUnit(p.units)}`} desc={desc} active={p.sort.key === 'vert'} onClick={() => sortBy('vert')} />
+            <Th label="Base" desc={desc} active={p.sort.key === 'base'} onClick={() => sortBy('base')} />
+            <Th label="Summit" desc={desc} active={p.sort.key === 'top'} onClick={() => sortBy('top')} />
+            <Th label={`Depth, ${snowUnit(p.units)}`} desc={desc} active={p.sort.key === 'depth'} onClick={() => sortBy('depth')} title="Snow on the ground, measured at the nearest station" locked={sortNeeds(plan, 'depth') != null} />
             {METRICS.map((m) => (
-              <Th key={m.id} label={m.past ? `Last ${m.short}` : m.short} active={p.sort.key === 'snow' && p.metric === m.id} onClick={() => sortBySnow(m.id)} title={`${m.label}, ${snowUnit(p.units)}`} locked={metricNeeds(plan, m.id) != null} />
+              <Th key={m.id} label={m.past ? `Last ${m.short}` : m.short} desc={desc} picked={p.metric === m.id} active={p.sort.key === 'snow' && p.metric === m.id} onClick={() => sortBySnow(m.id)} title={`${m.label}, ${snowUnit(p.units)}`} locked={metricNeeds(plan, m.id) != null} />
             ))}
-            <Th label="Confidence" active={p.sort.key === 'agree'} onClick={() => sortBy('agree')} title="How closely the weather models agree on the selected forecast, with the lowest and highest model." locked={sortNeeds(plan, 'agree') != null} />
+            <Th label="Confidence" desc={desc} active={p.sort.key === 'agree'} onClick={() => sortBy('agree')} title="How closely the weather models agree on the selected forecast, with the lowest and highest model." locked={sortNeeds(plan, 'agree') != null} />
             <th scope="col"><span className="th-plain">Next {p.sparkDays} days</span></th>
           </tr>
         </thead>
         <tbody>
           {p.visible.map((row, i) => {
-            const spread = spreadOf(row.f, p.metric, p.level)
             return (
               <tr key={row.r.id} onClick={() => p.onOpen(row.r.id)}>
                 <td className="rank-n num">{i + 1}</td>
@@ -240,8 +269,8 @@ function WideTable(p: RankingsProps & { visible: Row[]; passShort: (slug: string
                   )
                 })}
                 <td className="conf-cell">
+                  {p.comparison(row)}
                   <span className="backing">{p.backing(row)}</span>
-                  {spread && <span className="range num">{fmtSnowRange(spread.lo, spread.hi, p.units)}</span>}
                 </td>
                 <td className="spark-cell">{row.f && <Spark days={row.f.d[li].slice(0, p.sparkDays)} />}</td>
               </tr>
