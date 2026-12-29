@@ -5,12 +5,13 @@ import type { SnowHistoryRecord } from '../../src/lib/snow-history.ts'
 import type { Resort } from '../../src/lib/types.ts'
 import { operatorFeeds } from './operator-feeds.ts'
 
-export function operatorCoverage(catalogue: Pick<Resort,'id'>[], reports: ReportFile,
+export function operatorCoverage(catalogue: Pick<Resort,'id'|'cc'>[], reports: ReportFile,
   records: Record<string,SnowHistoryRecord[]>, archive: Record<string,PublishedReport[]>,
   boards: Map<string,DailyBoard>, now: number) {
   const configured = new Set(operatorFeeds(async()=>{throw Error('Offline inventory')}).flatMap(feed=>feed.ids))
   const counts = { current:0, older:0, conflict:0, failed:0, empty:0, unsupported:0, unchecked:0 }
-  const resorts = Object.fromEntries(catalogue.map(({id})=>{
+  const countries:Record<string,{total:number;configured:number;current:number;day:number;depth:number;failed:number}>=Object.create(null)
+  const resorts = Object.fromEntries(catalogue.map(({id,cc})=>{
     if (!/^[a-f0-9]{8}$/.test(id) || !Array.isArray(records[id])) throw Error('Incomplete mountain history')
     const operators = (reports.resorts[id] ?? []).filter(report=>report.kind==='operator')
     const readings = operators.flatMap(report=>report.readings.map(reading=>({reading,checked:instant(report.checked)})))
@@ -22,6 +23,15 @@ export function operatorCoverage(catalogue: Pick<Resort,'id'>[], reports: Report
       : recent.some(item=>item.reading.conflict) ? 'conflict' : recent.length ? 'current'
       : readings.length ? 'older' : reports.checked?.[id] ? 'empty' : 'unchecked'
     counts[status]++
+    const country=countries[cc]??={total:0,configured:0,current:0,day:0,depth:0,failed:0}
+    country.total++
+    if (configured.has(id)) country.configured++
+    if (status==='failed') country.failed++
+    if (status==='current') {
+      country.current++
+      if (recent.some(({reading})=>reading.values.day)) country.day++
+      if (recent.some(({reading})=>reading.values.depth)) country.depth++
+    }
     const board = boardByResort.get(id)
     const snapshot = board && boards.get(board.ids[0])
     const trails = board && currentReport(board,snapshot,now,'runs')
@@ -36,5 +46,5 @@ export function operatorCoverage(catalogue: Pick<Resort,'id'>[], reports: Report
     }] as const
   }))
   if (!catalogue.length || Object.keys(resorts).length!==catalogue.length) throw Error('Empty or duplicate mountain catalogue')
-  return {version:1,generated:new Date(now).toISOString(),counts,resorts}
+  return {version:1,generated:new Date(now).toISOString(),counts,countries,resorts}
 }

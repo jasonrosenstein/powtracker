@@ -7,7 +7,7 @@ import { Rankings, SnowBadge } from './components/Rankings.tsx'
 import { applyFilters, loadDataset, METRICS, NO_FILTERS, sortRows, valueOf, type Dataset, type Filters, type Metric, type Row, type SortKey } from './lib/data.ts'
 import { fmtAgo, useAsync, useLocation, useMediaQuery, usePersisted, useSaved } from './lib/hooks.ts'
 import { fetchData } from './lib/origin.ts'
-import { reportAge, type ReportFile } from './lib/reports.ts'
+import { activeReports, reportAge, type ReportFile } from './lib/reports.ts'
 import { MODELS, type Level } from './lib/models.ts'
 import { allowedLevel, allowedMetric, allowedSort, levelNeeds, metricNeeds, passesNeed, savingNeeds, sortNeeds } from './lib/plan.ts'
 import { snowScale } from './lib/scale.ts'
@@ -139,7 +139,7 @@ export function App() {
     return file
   }, [])
   const recentOperators = useMemo(() => new Set(reports.status === 'ready' ? Object.entries(reports.data.resorts)
-    .filter(([,items]) => items.some(report => report.kind === 'operator' && report.readings.some(r => reportAge(r.at) === 'recent')))
+    .filter(([id,items]) => !reports.data.failed?.[id] && items.some(report => report.kind === 'operator' && report.readings.some(r => !r.conflict && reportAge(r.at) === 'recent')))
     .map(([id]) => id) : []), [reports])
   const [units, setUnits] = usePersisted<Units>('units', defaultUnits)
   const [metric, setMetricRaw] = usePersisted<Metric>('metric', 'w7')
@@ -203,7 +203,7 @@ export function App() {
   const order = useMemo(() => (sort.key === 'near' && !here ? { key: 'snow' as SortKey, desc: true } : sort), [sort, here])
 
   const filterKey = JSON.stringify(filters)
-  const rows = useMemo(() => (data?.rows ?? []).map(row=>reports.status==='ready' ? {...row,reports:reports.data.resorts[row.r.id]} : row),[data,reports])
+  const rows = useMemo(() => (data?.rows ?? []).map(row=>reports.status==='ready' ? {...row,reports:activeReports(reports.data,row.r.id)} : row),[data,reports])
   const filtered = useMemo(() => applyFilters(rows, filters), [rows, filterKey])
   const sorted = useMemo(() => sortRows(filtered, order.key, order.desc, metricOk, level, here), [filtered, order, metricOk, level, here])
   // Saved mountains ignore the pass, region and size filters, but the search box still narrows them.

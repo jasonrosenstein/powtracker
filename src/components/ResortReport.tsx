@@ -53,6 +53,7 @@ export function ResortReport({id,units,data}:{id:string;units:Units;data:Async<R
   if (data.status==='loading') return <p className="status">Loading published mountain reports…</p>
   if (data.status==='error') return <p className="status">The mountain reports could not be loaded. Forecasts below are separate.</p>
   const failed = data.data.failed?.[id]
-  return <>{failed && <p className="notice">Couldn’t refresh the <a href={failed} target="_blank" rel="noreferrer">operator report</a>. Check the dates on any saved readings.</p>}
+  const checked=data.data.checked?.[id]
+  return <>{failed && <p className="notice">Couldn’t refresh the <a href={failed} target="_blank" rel="noreferrer">operator report</a>{checked && ` at ${dateLabel(checked)}`}. Saved readings are historical. Current openings are unknown from this report.</p>}
     <PublishedReadings items={data.data.resorts[id]??[]} units={units}/></>
 }

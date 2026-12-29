@@ -17,7 +17,7 @@ function put(row: Reading, key: ReportMetric, metric: unknown, imperial?: unknow
 const iso = (s: string) => { const ms = Date.parse(s); return Number.isFinite(ms) ? new Date(ms).toISOString() : null }
 const hasValues = (r: Reading) => Object.keys(r.values).length > 0
 const row = (place: string, at: string | null): Reading => ({ place, at, values: {} })
-export type Parsed = { readings: Reading[]; surface?: string }
+export type Parsed = { readings: Reading[]; surface?: string; openings?: Reading }
 
 export function alterraSnow(body: unknown): Parsed {
   const r = obj(obj(body).SnowReport), stamp = str(r.LastUpdate) // NOT the lift feed’s LastUpdate
@@ -64,7 +64,7 @@ export function rcrSnow(body: unknown, expectedName: RegExp, place: string): Par
 export function zoned(local: string, zone: string) {
   if (!/^20\d\d-\d\d-\d\dT\d\d:\d\d$/.test(local)) return null
   const f = new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
-  const matches = [-5,-4,1,2,3].map(offset=>Date.parse(local+'Z') - offset * 3600e3)
+  const matches = [-7,-6,-5,-4,1,2,3,9].map(offset=>Date.parse(local+'Z') - offset * 3600e3)
     .filter(ms=>Number.isFinite(ms) && f.format(ms).replace(' ','T') === local)
   return matches.length === 1 ? new Date(matches[0]).toISOString() : null
 }

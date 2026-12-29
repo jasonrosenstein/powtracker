@@ -51,6 +51,16 @@ function reportedOpen(items: readonly { state: OpenState }[]) {
 
 const clock = (hour: number) => (hour === 0 ? '12 AM' : hour === 12 ? '12 PM' : hour < 12 ? `${hour} AM` : `${hour - 12} PM`)
 
+const operatorLinks:Record<string,string>={
+  d8b3d7d4:'https://whiteface.com/mountain/conditions/',
+  b276a7bf:'https://skiinfo.skijalista.me/',
+  a654d2ce:'https://www.petzen.net/winterbetrieb/pisten-lifte',
+  '71adb825':'https://www.huendle-imberg.de/winter/imberg/pistenplaene-status/',
+  eb636736:'https://baldyresort.com/baldy-weather-cams/',
+  '2b812055':'https://www.jacksonhole.com/mountain-report',
+  fc76f378:'https://www.matterhornparadise.ch/en/information/snow-report',
+}
+
 export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: boolean }) {
   const { r } = row
   const { plan, ask } = usePlan()
@@ -58,6 +68,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
   const feed = liveFeedFor(r)
   const runBoard = boardByResort.get(r.id)
   const counts = openingSummary(row.reports)
+  const reportUrl = operatorLinks[r.id] ?? row.reports?.find(report=>report.kind==='operator')?.url ?? r.w
   const feedKey = feed ? (feed.provider === 'mtnpowder' ? `m${feed.id}` : `i${feed.slug}`) : ''
   const [openOnly, setOpenOnly] = useState(false)
 
@@ -166,7 +177,7 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
               {counts ? 'Powtracker has reported counts but no live list of individual trails and lifts.' : 'Powtracker doesn’t have a live lift or trail feed for this mountain.'}
             </p>
           </header>
-          {r.w && <div className="links"><a className="ghost-btn" href={r.w} target="_blank" rel="noreferrer">Today's lifts and trails on the resort's site</a></div>}
+          {reportUrl && <div className="links"><a className="ghost-btn" href={reportUrl} target="_blank" rel="noreferrer">Check the resort’s conditions</a></div>}
         </section>
       )}
 

@@ -19,7 +19,7 @@ export type Reading = {
 }
 export type PublishedReport = {
   kind: 'operator' | 'station'; source: string; url: string; checked: string
-  surface?: string; readings: Reading[]; manual?: true
+  surface?: string; readings: Reading[]; manual?: true; openings?: Reading
 }
 export type ReportFile = { version: 1; generated: string; resorts: Record<string, PublishedReport[]>; failed?: Record<string, string>; checked?: Record<string,string> }
 
@@ -41,11 +41,16 @@ export function reportAmount(key: ReportMetric, reading: Reading, units: 'metric
   return key === 'depth' && reading.depthMax ? `${low.split(' ')[0]}–${showAmount(key, reading.depthMax, units)}` : low
 }
 
+export function activeReports(file:ReportFile,id:string) {
+  const items=file.resorts[id]??[]
+  return file.failed?.[id] ? items.filter(item=>item.kind!=='operator') : items
+}
+
 export function openingSummary(reports?: PublishedReport[], now = Date.now()) {
   for (const report of reports ?? []) {
     if (report.kind!=='operator') continue
-    for (const reading of report.readings) {
-      if (!reading.at || !reading.zone || !reading.trails) continue
+    for (const reading of report.openings?[report.openings]:report.readings) {
+      if (reading.conflict || !reading.at || !reading.zone || !reading.trails) continue
       const at = Date.parse(reading.at), checked = Date.parse(report.checked)
       if (!(at<=checked && checked<=now && now-at<6*3600e3)) continue
       const local = new Intl.DateTimeFormat('en-US',{timeZone:reading.zone})

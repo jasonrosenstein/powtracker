@@ -1,9 +1,42 @@
 import type { PublishedReport } from '../../src/lib/reports.ts'
 import { boardUrl, runBoards } from '../../src/lib/run-boards.ts'
+import { reviewedPages } from './reviewed-pages.ts'
+import { pathOnSite, reportLinks } from './mountain-sources.ts'
 import { alterraSnow, hakubaSnow, nyMountains, nySnow, rcrSnow, vailSnow, type Parsed } from './report-parsers.ts'
 
 type Loader = () => Promise<Parsed & { url?: string }>
 export type OperatorFeed = { ids:string[]; source:string; url:string; load:Loader }
+
+async function loadPage(page:typeof reviewedPages[number],get:(url:string)=>Promise<string>,last?:PublishedReport) {
+  const home=new URL('/',page.url)
+  const previous=last && pathOnSite(last.url,home)
+  const visited=new Set<string>()
+  let homepage:string|undefined
+  async function attempt(url:string) {
+    if (visited.has(url)) return
+    visited.add(url)
+    try {
+      const body=await get(url)
+      if (url===home.href) homepage=body
+      return {...page.parse(body),url}
+    } catch (error) {
+      if (!/^(HTTP (404|410)|Report layout changed|Wrong report title)$/.test((error as Error).message)) throw error
+    }
+  }
+  for (const url of new Set([previous?.href??page.url,page.url])) {
+    const parsed=await attempt(url)
+    if (parsed) return parsed
+  }
+  if (!visited.has(home.href)) homepage=await get(home.href)
+  if (homepage) {
+    const leads=reportLinks(homepage,home).filter(url=>!visited.has(url)).slice(0,2)
+    for (const url of leads) {
+      const parsed=await attempt(url)
+      if (parsed) return parsed
+    }
+  }
+  throw Error('No verified replacement report')
+}
 
 export function operatorFeeds(get:(url:string)=>Promise<string>, previous:Record<string,PublishedReport[]> = {}) {
   const feeds:OperatorFeed[]=[]
@@ -64,6 +97,10 @@ export function operatorFeeds(get:(url:string)=>Promise<string>, previous:Record
   for (const [id, slug] of Object.entries({ a49c1598:'jiigatake', '351e73f4':'kashimayari', ece5006c:'sanosaka', c841118d:'goryu', '6d8c8a9a':'hakuba47', '2badaaea':'happo', '18cba912':'iwatake', '0cbcc6a3':'tsugaike', '9e9a84ef':'norikura', b602362c:'cortina' })) {
     const url=`https://www.hakubavalley.com/en/weather_en/detail_${slug}_en/`
     add([id],'Resort snow report · Hakuba Valley',url,async()=>hakubaSnow(await get(url)))
+  }
+  for (const page of reviewedPages) {
+    const last=previous[page.id]?.find(item=>item.kind==='operator' && item.source===page.source)
+    add([page.id],page.source,page.url,()=>loadPage(page,get,last))
   }
   return feeds
 }

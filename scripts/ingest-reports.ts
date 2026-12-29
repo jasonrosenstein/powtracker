@@ -2,6 +2,8 @@
 // sources: never crawl an arbitrary URL from the catalogue or run a resort's JavaScript.
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { operatorFeeds } from './lib/operator-feeds.ts'
+import { reviewedPages } from './lib/reviewed-pages.ts'
+import { readReviewed } from './lib/report-access.ts'
 import type { Resort } from '../src/lib/types.ts'
 import type { PublishedReport, ReportFile } from '../src/lib/reports.ts'
 import { ltsReading, observatoryRain, seliRain, type Parsed } from './lib/report-parsers.ts'
@@ -17,7 +19,9 @@ let previous: ReportFile | undefined
 for (const file of [process.argv[2], out].filter((x): x is string=>!!x)) {
   try { const j = JSON.parse(await readFile(file,'utf8')); if (j.version===1 && j.resorts && typeof j.resorts==='object') {previous=j;break} } catch { /* first build */ }
 }
+const reviewed=new Set(reviewedPages.map(page=>new URL(page.url).origin))
 async function get(url: string, encoding = 'utf-8') {
+  if (reviewed.has(new URL(url).origin)) return readReviewed(url)
   const host = new URL(url).hostname.replace(/^www\./,'')
   const options = {signal: AbortSignal.timeout(20_000),headers:{'User-Agent':'MountainReportReader/1.0'},redirect:'manual' as const}
   let response = await fetch(url, options)
