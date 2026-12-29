@@ -11,6 +11,20 @@ export function useDailyRuns() {
     if (!response.ok) throw Error('Daily snapshot unavailable')
     return readSnapshot(await response.json())
   }, [], STATUS_POLL_MS)
+  const now = useReportClock()
+  return useMemo(() => {
+    const time = Math.max(now, Date.now())
+    const saved = snapshot.status === 'ready' ? snapshot.data : null
+    const labels = new Map<string, string>()
+    for (const board of runBoards) {
+      const report = currentReport(board, saved?.get(board.ids[0]), time)
+      if (report?.label) for (const id of board.ids) labels.set(id, report.label)
+    }
+    return { labels, saved, time, loading: snapshot.status === 'loading' }
+  }, [snapshot, now])
+}
+
+export function useReportClock() {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     let timer: number
@@ -29,16 +43,7 @@ export function useDailyRuns() {
       document.removeEventListener('visibilitychange', tick)
     }
   }, [])
-  return useMemo(() => {
-    const time = Math.max(now, Date.now())
-    const saved = snapshot.status === 'ready' ? snapshot.data : null
-    const labels = new Map<string, string>()
-    for (const board of runBoards) {
-      const report = currentReport(board, saved?.get(board.ids[0]), time)
-      if (report?.label) for (const id of board.ids) labels.set(id, report.label)
-    }
-    return { labels, saved, time, loading: snapshot.status === 'loading' }
-  }, [snapshot, now])
+  return now
 }
 
 type DailyData = ReturnType<typeof useDailyRuns>

@@ -6,6 +6,7 @@ import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { fetchAvalancheDanger, hasAvalancheService } from '../lib/avalanche.ts'
 import { openingLine, type Row } from '../lib/data.ts'
 import { openingSummary } from '../lib/reports.ts'
+import { areaSummary } from '../lib/area-reports.ts'
 import { fmtAgo, useAsync } from '../lib/hooks.ts'
 import { fetchMountainWeather, SKY_WORDS, windAdvice } from '../lib/mountain-weather.ts'
 import { fetchData } from '../lib/origin.ts'
@@ -18,7 +19,7 @@ import { usePlan } from './Plan.tsx'
 import { BEAR_VALLEY_ID, STATUS_POLL_MS } from '../lib/operator-board.ts'
 import { BearValleyBoard } from './OperatorBoard.tsx'
 import { boardByResort } from '../lib/run-boards.ts'
-import { DailyRuns } from './DailyRuns.tsx'
+import { DailyRuns, useReportClock } from './DailyRuns.tsx'
 
 const TrailMap = lazy(() => import('./TrailMap.tsx'))
 
@@ -67,7 +68,8 @@ export function Mountain({ row, units, dark }: { row: Row; units: Units; dark: b
   const classes = difficultyClasses(r)
   const feed = liveFeedFor(r)
   const runBoard = boardByResort.get(r.id)
-  const counts = openingSummary(row.reports)
+  const reportTime = useReportClock()
+  const counts = openingSummary(row.reports,reportTime) ?? areaSummary(row.area,reportTime)
   const reportUrl = operatorLinks[r.id] ?? row.reports?.find(report=>report.kind==='operator')?.url ?? r.w
   const feedKey = feed ? (feed.provider === 'mtnpowder' ? `m${feed.id}` : `i${feed.slug}`) : ''
   const [openOnly, setOpenOnly] = useState(false)

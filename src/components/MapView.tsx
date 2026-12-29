@@ -10,6 +10,8 @@ import { boardByResort, runBoards } from '../lib/run-boards.ts'
 import { RunReport, useDailyRuns } from './DailyRuns.tsx'
 import { LEVEL_INDEX, METRICS, pastSource, valueOf, type Metric, type Row } from '../lib/data.ts'
 import { openingSummary } from '../lib/reports.ts'
+import { areaSummary } from '../lib/area-reports.ts'
+import { AreaCredits } from './ResortReport.tsx'
 import { LEVEL_LABELS, type Level } from '../lib/models.ts'
 import { snowClass, snowColor, snowRadius, snowScale } from '../lib/scale.ts'
 import { fmtSnow, snowUnit, snowUnitName, snowValue, type Units } from '../lib/units.ts'
@@ -84,6 +86,9 @@ export default function MapView(p: MapViewProps) {
   }, [p.rows])
   const [popup, setPopup] = useState<{ id: string; node: HTMLElement } | null>(null)
   const popupBoard = popup && boardByResort.get(popup.id)
+  const popupRow = popup && p.rows.find(row=>row.r.id===popup.id)
+  const directCounts = openingSummary(popupRow?.reports,daily.time)
+  const regionalCounts = !directCounts && areaSummary(popupRow?.area,daily.time)
   const [ready, setReady] = useState(false)
   const [bubbles, setBubbles] = useState<'total' | 'daily' | 'hourly'>('total')
   const [stormId, setStormId] = useState(() => new URLSearchParams(location.hash.slice(1)).get('storm'))
@@ -255,7 +260,7 @@ export default function MapView(p: MapViewProps) {
       const cm = hourMs != null ? hourlyAt(row.f, li, hourMs) : bubbles === 'daily' ? (row.f ? row.f.d[li][dayIndex(row.f.d0)] : null) : valueOf(row, p.metric, p.level)
       const amount = cm == null ? 'Unavailable' : hourMs == null ? fmtSnow(cm, p.units) : `${snowValue(cm, p.units).toFixed(2)} ${snowUnit(p.units)}`
       const snow = snowClass(cm, scale) >= 0 ? amount : ''
-      const runs = daily.labels.get(row.r.id) ?? openingSummary(row.reports)
+      const runs = daily.labels.get(row.r.id) ?? openingSummary(row.reports,daily.time) ?? areaSummary(row.area,daily.time)
       const source = bubbles==='total' && p.metric.startsWith('p') && cm!=null ? pastSource(row,p.metric,p.level) ?? 'Model estimate' : null
       return {
         type: 'Feature' as const,
@@ -272,7 +277,7 @@ export default function MapView(p: MapViewProps) {
         },
       }
     })
-  }, [p.rows, p.metric, p.level, p.units, scale, bubbles, dateMs, hourMs, what, daily.labels])
+  }, [p.rows, p.metric, p.level, p.units, scale, bubbles, dateMs, hourMs, what, daily.labels, daily.time])
   useEffect(() => {
     const map = mapRef.current
     if (!ready || !map) return
@@ -403,7 +408,8 @@ export default function MapView(p: MapViewProps) {
       <div className={hasTimeline ? 'map-shell has-timeline' : 'map-shell'}>
         <div className="map" ref={el} />
         {popup && createPortal(<><div className="pop-value">{features.find(feature => feature.properties.id === popup.id)?.properties.label}</div>
-          {popupBoard ? <RunReport compact board={popupBoard} data={daily} /> : <span className="muted">{openingSummary(p.rows.find(row=>row.r.id===popup.id)?.reports) ?? "Today's run count unavailable"}</span>}
+          {popupBoard ? <RunReport compact board={popupBoard} data={daily} /> : <span className="muted">{directCounts || regionalCounts || "Today's run count unavailable"}
+            {regionalCounts && popupRow?.area && <details><summary>Snapshot sources</summary><AreaCredits area={popupRow.area}/></details>}</span>}
           <button className="pop-btn" onClick={() => openStorm(popup.id)}>3D storm here</button></>, popup.node)}
         {storm && !free && createPortal(<StormView key={stormId} resort={storm} rows={p.catalog} units={p.units} close={closeStorm} />, document.body)}
         {picking && <form className="map-panel storm-pick" onSubmit={event => {
@@ -488,7 +494,7 @@ export default function MapView(p: MapViewProps) {
         )}
       </div>
       <p className="map-foot">
-        Tap a mountain for its forecast and run report. Counts show named runs marked open on today’s local board, not forecast dates. Missing counts are unknown. Basemap: OpenFreeMap, OpenMapTiles, OpenStreetMap contributors.
+        Tap a mountain for its forecast and run report. Today’s counts use local boards, operator totals or labelled LiftRadar snapshots, not forecast dates. Missing counts are unknown. Basemap: OpenFreeMap, OpenMapTiles, OpenStreetMap contributors.
       </p>
     </>
   )

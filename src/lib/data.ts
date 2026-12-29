@@ -5,11 +5,13 @@ import { fetchData } from './origin.ts'
 import { regionOf, type Region } from './regions.ts'
 import { modelSpread } from './snow.ts'
 import type { PublishedReport, Reading } from './reports.ts'
+import type { AreaReport } from './area-reports.ts'
 import type { ForecastFile, Observation, ObservationsFile, Opening, OpeningsFile, PassDef, Resort, ResortForecast, ResortsFile } from './types.ts'
 
 export interface Row {
   r: Resort
   reports?: PublishedReport[]
+  area?: AreaReport
   /** Undefined when the latest snapshot has no forecast for this resort. */
   f: ResortForecast | undefined
   /** Readings from snow stations near the resort; undefined where no source covers it. */

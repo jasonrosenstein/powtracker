@@ -47,5 +47,5 @@ export async function readReviewed(url:string,request=fetch) {
   const robots=await request(new URL('/robots.txt',target),options)
   if (robots.status===404) await robots.body?.cancel()
   else if (!permits(await read(robots,120000),target.pathname+target.search)) throw Error('Restricted')
-  return read(await request(target,options),850000)
+  return read(await request(target,options),target.href==='https://liftradar.eu/json/index.json' ? 3_000_000 : 850000)
 }

@@ -2,6 +2,7 @@
 // sources: never crawl an arbitrary URL from the catalogue or run a resort's JavaScript.
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { operatorFeeds } from './lib/operator-feeds.ts'
+import { collectAreas } from './lib/area-reports.ts'
 import { reviewedPages } from './lib/reviewed-pages.ts'
 import { readReviewed } from './lib/report-access.ts'
 import type { Resort } from '../src/lib/types.ts'
@@ -17,7 +18,12 @@ const snapshot: ReportFile = {version:1, generated:now, resorts:{}}
 // Last-good fallback applies only on transport/format errors. A valid empty report clears it.
 let previous: ReportFile | undefined
 for (const file of [process.argv[2], out].filter((x): x is string=>!!x)) {
-  try { const j = JSON.parse(await readFile(file,'utf8')); if (j.version===1 && j.resorts && typeof j.resorts==='object') {previous=j;break} } catch { /* first build */ }
+  try {
+    const saved:ReportFile = JSON.parse(await readFile(file,'utf8'))
+    if (saved.version!==1 || !saved.resorts || typeof saved.resorts!=='object') continue
+    previous ??= saved
+    if (saved.areas) {previous.areas=saved.areas;break}
+  } catch { /* first build */ }
 }
 const reviewed=new Set(reviewedPages.map(page=>new URL(page.url).origin))
 async function get(url: string, encoding = 'utf-8') {
@@ -42,6 +48,12 @@ async function get(url: string, encoding = 'utf-8') {
   return new TextDecoder(encoding).decode(Buffer.concat(chunks))
 }
 const jobs: (()=>Promise<void>)[] = []
+jobs.push(async()=>{
+  try {
+    snapshot.areas=await collectAreas(resorts,previous?.areas)
+    console.log(`LiftRadar: ${Object.keys(snapshot.areas.resorts).length} same-day area snapshots, separate from operator reports`)
+  } catch (error) { console.warn(`LiftRadar unavailable: ${(error as Error).message}`) }
+})
 let failures = 0, successful = 0
 function add(ids: string[], report: PublishedReport) {
   for (const id of ids) {

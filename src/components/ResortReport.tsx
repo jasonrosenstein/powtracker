@@ -1,6 +1,8 @@
 import type { Async } from '../lib/hooks.ts'
 import { reportAge, reportLabels, reportAmount, type PublishedReport, type Reading, type ReportFile, type ReportMetric } from '../lib/reports.ts'
-import { fmtTemp, type Units } from '../lib/units.ts'
+import { fmtSnow, fmtTemp, type Units } from '../lib/units.ts'
+import { areaSummary, sameDayArea, type AreaReport } from '../lib/area-reports.ts'
+import { useReportClock } from './DailyRuns.tsx'
 
 const dateLabel = (at: string, timeZone?: string) => new Date(at).toLocaleString(undefined,{timeZone,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
 const keys = Object.keys(reportLabels) as ReportMetric[]
@@ -49,11 +51,36 @@ export function PublishedReadings({items,units}:{items:PublishedReport[];units:U
     </details>}
   </section>
 }
+export function AreaCredits({area}:{area:AreaReport}) {
+  return <span>Filtered snapshot from <a href={area.url} target="_blank" rel="noreferrer">LiftRadar (liftradar.eu)</a> · <a href={area.licence} target="_blank" rel="noreferrer">CC BY 4.0</a>
+    {area.credits.map(url=><span key={url}> · <a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace(/^www\./,'')}</a></span>)}</span>
+}
+
+export function AreaSnapshot({area,units,now}:{area:AreaReport;units:Units;now:number}) {
+  const {slopes,lifts,mountainCm,valleyCm,zone}=area
+  return <section className="chart-card recent" aria-label="Regional snapshot">
+    <header><h3>Regional snapshot · {dateLabel(area.sourceChecked,zone)}</h3>
+      <p>LiftRadar checked at this time. Operator update time unknown.</p></header>
+    <dl className="facts num">
+      {slopes && <div><dt>Slopes reported open</dt><dd>{slopes.open} / {slopes.total}</dd></div>}
+      {lifts && <div><dt>Lifts reported open</dt><dd>{lifts.open} / {lifts.total}</dd></div>}
+      {mountainCm!=null && <div><dt>Mountain depth</dt><dd>{fmtSnow(mountainCm,units)}</dd></div>}
+      {valleyCm!=null && <div><dt>Valley depth</dt><dd>{fmtSnow(valleyCm,units)}</dd></div>}
+    </dl>
+    {(slopes || lifts) && !areaSummary(area,now) && <p className="notice">Earlier today, not current operating status.</p>}
+    <p className="hint">Powtracker checked {dateLabel(area.checked,zone)}. <AreaCredits area={area}/></p>
+  </section>
+}
+
 export function ResortReport({id,units,data}:{id:string;units:Units;data:Async<ReportFile>}) {
+  const now=useReportClock()
   if (data.status==='loading') return <p className="status">Loading published mountain reports…</p>
   if (data.status==='error') return <p className="status">The mountain reports could not be loaded. Forecasts below are separate.</p>
   const failed = data.data.failed?.[id]
   const checked=data.data.checked?.[id]
+  const area=sameDayArea(data.data.areas?.resorts[id],now)
+  const items=data.data.resorts[id]??[]
   return <>{failed && <p className="notice">Couldn’t refresh the <a href={failed} target="_blank" rel="noreferrer">operator report</a>{checked && ` at ${dateLabel(checked)}`}. Saved readings are historical. Current openings are unknown from this report.</p>}
-    <PublishedReadings items={data.data.resorts[id]??[]} units={units}/></>
+    {(!area || items.length>0) && <PublishedReadings items={items} units={units}/>}
+    {area && <AreaSnapshot area={area} units={units} now={now}/>}</>
 }

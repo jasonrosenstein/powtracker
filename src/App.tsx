@@ -203,7 +203,9 @@ export function App() {
   const order = useMemo(() => (sort.key === 'near' && !here ? { key: 'snow' as SortKey, desc: true } : sort), [sort, here])
 
   const filterKey = JSON.stringify(filters)
-  const rows = useMemo(() => (data?.rows ?? []).map(row=>reports.status==='ready' ? {...row,reports:activeReports(reports.data,row.r.id)} : row),[data,reports])
+  const rows = useMemo(() => (data?.rows ?? []).map(row=>reports.status==='ready' ? {
+    ...row,reports:activeReports(reports.data,row.r.id),area:reports.data.areas?.resorts[row.r.id],
+  } : row),[data,reports])
   const filtered = useMemo(() => applyFilters(rows, filters), [rows, filterKey])
   const sorted = useMemo(() => sortRows(filtered, order.key, order.desc, metricOk, level, here), [filtered, order, metricOk, level, here])
   // Saved mountains ignore the pass, region and size filters, but the search box still narrows them.

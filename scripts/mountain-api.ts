@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { instant, localDay } from '../src/lib/daily-runs.ts'
+import { sameDayArea, type AreaReport } from '../src/lib/area-reports.ts'
 import { boardByResort } from '../src/lib/run-boards.ts'
 import type { PublishedReport, Reading } from '../src/lib/reports.ts'
 
@@ -11,6 +12,7 @@ type Check = {
   board?:{canonical:string; zone:string; stamp:string; checked:string; runs:Inventory|null; lifts:Inventory|null}
   observation?:{parser:string; readings:Reading[]}; sampled?:string; confirmations?:number
   archiveSummary?:{measurements:number; operatorReports:number; last:unknown}
+  area?:AreaReport
 }
 
 function currentSnow(report:PublishedReport|undefined,now:number) {
@@ -44,6 +46,7 @@ export function mountainRecord(row:Check,now:number) {
   return {
     id,checked:row.direct?.checked??row.checked,gap:row.gap??null,
     snow:currentSnow(row.direct??learned,now),
+    area:sameDayArea(row.area,now),
     terrain:current ? {board:board.canonical,zone:known.zone,scope:known.scope??null,stamp:board.stamp,checked:board.checked,
       runs:inventory(board.runs),lifts:inventory(board.lifts)} : null,
     archive:row.archiveSummary??null,

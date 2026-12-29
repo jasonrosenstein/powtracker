@@ -1,3 +1,5 @@
+import type { AreaReport } from './area-reports.ts'
+
 // These are observations published by the named source, never weather model output.
 export const reportLabels = {
   day: 'New snow · last 24 hours', today: 'New snow · report day', overnight: 'New snow · overnight', closed: 'Snow since lifts closed',
@@ -21,7 +23,8 @@ export type PublishedReport = {
   kind: 'operator' | 'station'; source: string; url: string; checked: string
   surface?: string; readings: Reading[]; manual?: true; openings?: Reading
 }
-export type ReportFile = { version: 1; generated: string; resorts: Record<string, PublishedReport[]>; failed?: Record<string, string>; checked?: Record<string,string> }
+export type AreaIndex = { checked: string; resorts: Record<string,AreaReport> }
+export type ReportFile = { version: 1; generated: string; resorts: Record<string, PublishedReport[]>; failed?: Record<string, string>; checked?: Record<string,string>; areas?: AreaIndex }
 
 export function showAmount(k: ReportMetric, a: Amount, units: 'metric' | 'imperial') {
   const rain = k === 'rainToday', scale = rain ? 25.4 : 2.54
